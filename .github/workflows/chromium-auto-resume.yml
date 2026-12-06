@@ -1,0 +1,65 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Chromium Auto-Resume
+
+on:
+  workflow_run:
+    workflows: ["Chromium Engine Build"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  resume-check:
+    name: Evaluate interrupted Chromium build
+    runs-on: ubuntu-24.04
+    if: ${{ github.event.workflow_run.conclusion != 'success' }}
+
+    steps:
+      - name: Inspect artifacts & trigger resume if transient failure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          artifacts=$(gh api "/repos/${REPO}/actions/runs/${RUN_ID}/artifacts?per_page=100")
+
+          # Do not resume if engine build already produced output or hit deterministic compile error
+          if echo "$artifacts" | jq -e '.artifacts[] | select(.name | startswith("quantanium-engine-"))' >/dev/null; then
+            echo "[quantanium] finished artifact already present; skipping auto-resume."
+            exit 0
+          fi
+          if echo "$artifacts" | jq -e '.artifacts[] | select(.name | startswith("build-error-"))' >/dev/null; then
+            echo "[quantanium] deterministic build-error marker detected; stopping auto-resume."
+            exit 0
+          fi
+
+          ckpt_name=$(echo "$artifacts" | jq -r '[.artifacts[] | select(.name | startswith("quantanium-ckpt-")) | .name] | first // ""')
+          if [ -z "$ckpt_name" ]; then
+            echo "[quantanium] no checkpoint artifact found to resume from."
+            exit 0
+          fi
+
+          # Parse quantanium-ckpt-<mode>-<arch>-<kind>(-b)
+          trimmed="${ckpt_name#quantanium-ckpt-}"
+          trimmed="${trimmed%-b}"
+          IFS='-' read -r mode arch kind <<< "$trimmed"
+
+          # Safety cap: limit automatic resumes across recent runs
+          recent_resumes=$(gh api "/repos/${REPO}/actions/workflows/chromium-auto-resume.yml/runs?per_page=20" \
+            | jq '[.workflow_runs[] | select(.conclusion == "success" and .created_at > (now - 86400 | todate))] | length')
+          if [ "$recent_resumes" -ge 6 ]; then
+            echo "[quantanium] reached 24h auto-resume safety limit ($recent_resumes runs)."
+            exit 0
+          fi
+
+          echo "[quantanium] resuming run_id=$RUN_ID mode=$mode arch=$arch kind=$kind"
+          gh workflow run chromium-build.yml \
+            -f mode="$mode" \
+            -f arch="$arch" \
+            -f kind="$kind" \
+            -f resume_run_id="$RUN_ID"

@@ -1,0 +1,54 @@
+From b9552b910255371a72b2456bb53429793c295661 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Sun, 6 Dec 2026 14:11:55 +0000
+Subject: [PATCH 6/7] Load unpacked extensions from device storage
+
+---
+ .../org/chromium/base/VirtualDocumentPath.java  | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/base/android/java/src/org/chromium/base/VirtualDocumentPath.java b/base/android/java/src/org/chromium/base/VirtualDocumentPath.java
+index d44af1f..5e3739a 100644
+--- a/base/android/java/src/org/chromium/base/VirtualDocumentPath.java
++++ b/base/android/java/src/org/chromium/base/VirtualDocumentPath.java
+@@ -85,6 +85,8 @@ class VirtualDocumentPath {
+ 
+     private static final String VIRTUAL_PATH_MARKER = "SAF";
+     private static final String TREE_PATH = "tree";
++    private static final String EXTERNAL_STORAGE_AUTHORITY =
++            "com.android.externalstorage.documents";
+     // AOSP providers keep the requested display name unchanged for this type instead of appending
+     // an extension.
+     private static final String UNKNOWN_MIME_TYPE = "application/octet-stream";
+@@ -216,6 +218,10 @@ class VirtualDocumentPath {
+     @CalledByNative
+     ResolveResult resolveDocument() {
+         Uri tree = DocumentsContract.buildTreeDocumentUri(mAuthority, mTreeId);
++        if (EXTERNAL_STORAGE_AUTHORITY.equals(mAuthority)) {
++            ResolveResult direct = resolveByRelativeDocumentId(tree);
++            if (direct != null) return direct;
++        }
+         Uri rootUri = DocumentsContract.buildDocumentUriUsingTree(tree, mTreeId);
+         ResolveResult current = queryDocument(tree, rootUri, null);
+         for (String name : mRelativePath) {
+@@ -230,6 +236,17 @@ class VirtualDocumentPath {
+         return current;
+     }
+ 
++    private @Nullable ResolveResult resolveByRelativeDocumentId(Uri tree) {
++        String documentId = mTreeId;
++        if (mRelativePath.length > 0) {
++            String relative = String.join("/", mRelativePath);
++            documentId += mTreeId.endsWith(":") ? relative : "/" + relative;
++        }
++        Uri uri = DocumentsContract.buildDocumentUriUsingTree(tree, documentId);
++        ResolveResult result = queryDocument(tree, uri, null);
++        return result.status == FileError.FILE_OK ? result : null;
++    }
++
+     private ResolveResult resolveChild(Uri parentDocumentUri, String name) {
+         Uri tree = DocumentsContract.buildTreeDocumentUri(mAuthority, mTreeId);
+         String parentDocId = DocumentsContract.getDocumentId(parentDocumentUri);
+-- 
+2.39.5
+

@@ -1,0 +1,367 @@
+#!/usr/bin/env bash
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+#
+# Quantanium Chromium Engine build driver.
+# Designed for multi-stage checkpointed CI runners as well as local builds.
+
+set -euo pipefail
+
+SCRIPT_DIR=$(realpath "$(dirname "$0")")
+export SCRIPT_DIR
+
+# shellcheck disable=SC1091
+source "$SCRIPT_DIR/lib.sh"
+
+trap cleanup_keys EXIT
+
+ENGINE_BUILD_MODE="${ENGINE_BUILD_MODE:-release}"
+QUANTANIUM_TARGET_CPU="${QUANTANIUM_TARGET_CPU:-arm64}"
+QUANTANIUM_KIND="${QUANTANIUM_KIND:-apk}"
+QUANTANIUM_CHECKPOINT_BUDGET_MIN="${QUANTANIUM_CHECKPOINT_BUDGET_MIN:-250}"
+QUANTANIUM_SLICE_RATIO="${QUANTANIUM_SLICE_RATIO:-50}"
+
+case "$ENGINE_BUILD_MODE" in
+    release) prepare_release_keys ;;
+    debug)   prepare_debug_keys ;;
+    *)
+        echo "[quantanium] FATAL: invalid ENGINE_BUILD_MODE=$ENGINE_BUILD_MODE (expected release|debug)" >&2
+        exit 1
+        ;;
+esac
+
+case "$QUANTANIUM_TARGET_CPU" in
+    arm64) ABI_DIGIT="1" ;;
+    x64)   ABI_DIGIT="2" ;;
+    *)
+        echo "[quantanium] FATAL: invalid QUANTANIUM_TARGET_CPU=$QUANTANIUM_TARGET_CPU (expected arm64|x64)" >&2
+        exit 1
+        ;;
+esac
+
+case "$QUANTANIUM_KIND" in
+    apk)    GN_TARGET="chrome_public_apk" ; ARTIFACT_EXT="apk" ;;
+    bundle) GN_TARGET="chrome_public_bundle" ; ARTIFACT_EXT="aab" ;;
+    *)
+        echo "[quantanium] FATAL: invalid QUANTANIUM_KIND=$QUANTANIUM_KIND (expected apk|bundle)" >&2
+        exit 1
+        ;;
+esac
+
+CHROMIUM_PIN=$(tr -d '[:space:]' < "$SCRIPT_DIR/chromium.pin")
+if [ -z "$CHROMIUM_PIN" ]; then
+    echo "[quantanium] FATAL: engine/chromium.pin is empty" >&2
+    exit 1
+fi
+
+CHROMIUM_ROOT="${QUANTANIUM_CHROMIUM_ROOT:-$SCRIPT_DIR/chromium}"
+SRC_DIR="$CHROMIUM_ROOT/src"
+CACHE_DIR="$CHROMIUM_ROOT/.quantanium-pristine"
+RELEASE_DIR="$CHROMIUM_ROOT/release"
+DIAG_DIR="$CHROMIUM_ROOT/diag"
+DEPOT_TOOLS_DIR="$CHROMIUM_ROOT/depot_tools"
+
+mkdir -p "$CHROMIUM_ROOT" "$CHROMIUM_ROOT/.vpython" "$CHROMIUM_ROOT/.cipd" \
+         "$CHROMIUM_ROOT/.tmp" "$CHROMIUM_ROOT/.cache" "$RELEASE_DIR" "$DIAG_DIR"
+
+export VPYTHON_VIRTUALENV_ROOT="$CHROMIUM_ROOT/.vpython"
+export CIPD_CACHE_DIR="$CHROMIUM_ROOT/.cipd"
+export TMPDIR="$CHROMIUM_ROOT/.tmp"
+export XDG_CACHE_HOME="$CHROMIUM_ROOT/.cache"
+export DEPOT_TOOLS_UPDATE=0
+export GCLIENT_PY3=1
+
+ensure_depot_tools() {
+    if [ ! -d "$DEPOT_TOOLS_DIR" ]; then
+        echo "[quantanium] cloning depot_tools into $DEPOT_TOOLS_DIR"
+        git clone --depth 1 https://chromium.googlesource.com/chromium/tools/depot_tools.git "$DEPOT_TOOLS_DIR"
+    fi
+    export PATH="$DEPOT_TOOLS_DIR:$PATH"
+    "$DEPOT_TOOLS_DIR/ensure_bootstrap"
+}
+
+compute_version_code() {
+    # Chromium tag W.X.Y.Z -> combine major/build + run number + ABI into deterministic 32-bit int < 2.1e9
+    local build_part run_part
+    build_part=$(echo "$CHROMIUM_PIN" | awk -F. '{printf "%d", $3}')
+    run_part=$(printf "%04d" "$(( (${GITHUB_RUN_NUMBER:-1}) % 10000 ))")
+    echo "${build_part}${run_part}${ABI_DIGIT}"
+}
+
+write_gn_args() {
+    local out_args="$SRC_DIR/out/Default/args.gn"
+    local tmp_args="$CHROMIUM_ROOT/.tmp/args.gn.new"
+    local ver_code
+    ver_code=$(compute_version_code)
+
+    mkdir -p "$SRC_DIR/out/Default"
+    cp "$SCRIPT_DIR/args.gn" "$tmp_args"
+
+    if [ "$ENGINE_BUILD_MODE" = "debug" ]; then
+        echo "" >> "$tmp_args"
+        cat "$SCRIPT_DIR/args.debug.gn" >> "$tmp_args"
+    fi
+
+    # Rewrite target_cpu cleanly and append deterministic version code
+    sed -i "s/^target_cpu = .*/target_cpu = \"$QUANTANIUM_TARGET_CPU\"/" "$tmp_args"
+    {
+        echo ""
+        echo "# Generated per-build metadata"
+        echo "android_override_version_code = \"$ver_code\""
+        echo "android_channel = \"$([ "$ENGINE_BUILD_MODE" = "debug" ] && echo dev || echo stable)\""
+    } >> "$tmp_args"
+
+    if [ ! -f "$out_args" ] || ! cmp -s "$tmp_args" "$out_args"; then
+        cp "$tmp_args" "$out_args"
+        rm -f "$tmp_args"
+        return 0
+    fi
+    rm -f "$tmp_args"
+    return 1
+}
+
+ensure_depot_tools
+
+if [ ! -f "$SRC_DIR/BUILD.gn" ]; then
+    echo "[quantanium] fresh Chromium checkout for tag $CHROMIUM_PIN"
+    rm -rf "$SRC_DIR"
+    git clone --depth 1 --branch "$CHROMIUM_PIN" \
+        https://chromium.googlesource.com/chromium/src.git "$SRC_DIR"
+
+    cat > "$CHROMIUM_ROOT/.gclient" <<'EOF'
+solutions = [
+  {
+    "name": "src",
+    "url": "https://chromium.googlesource.com/chromium/src.git",
+    "managed": False,
+    "custom_deps": {},
+    "custom_vars": {
+      "checkout_pgo_profiles": True,
+      "checkout_android_prebuilts_build_tools": True,
+      "checkout_telemetry_dependencies": False,
+    },
+  },
+]
+target_os = ["android"]
+EOF
+
+    (
+        cd "$CHROMIUM_ROOT"
+        gclient sync -D --no-history --nohooks
+    )
+
+    (
+        cd "$SRC_DIR"
+        gclient runhooks
+        rm -rf third_party/angle/third_party/VK-GL-CTS/
+        if [ -x ./build/install-build-deps.sh ]; then
+            sudo ./build/install-build-deps.sh --no-prompt --unsupported
+        fi
+        python3 "$SCRIPT_DIR/refresh.py" save \
+            --src "$SRC_DIR" --cache "$CACHE_DIR" "$SCRIPT_DIR/patches"
+
+        # Apply Quantanium API, Bridge, Defaults, and Chromium patches
+        # shellcheck disable=SC1091
+        source "$SCRIPT_DIR/apply.sh"
+
+        python3 "$SCRIPT_DIR/tools/google_scan.py" \
+            --src "$SRC_DIR" --known "$SCRIPT_DIR/tools/google_known.txt"
+    )
+
+    write_gn_args || true
+    (cd "$SRC_DIR" && gn gen out/Default)
+
+    # Drop massive upstream .git history once patches and pristine snapshots are saved
+    rm -rf "$SRC_DIR/.git"
+else
+    echo "[quantanium] resuming Chromium build in $SRC_DIR"
+    python3 "$SCRIPT_DIR/refresh.py" copy --label api "$SCRIPT_DIR/api" "$SRC_DIR/quantanium/api"
+    python3 "$SCRIPT_DIR/refresh.py" copy --label bridge "$SCRIPT_DIR/bridge" "$SRC_DIR/quantanium/bridge"
+    python3 "$SCRIPT_DIR/refresh.py" copy --label defaults "$SCRIPT_DIR/defaults" "$SRC_DIR/quantanium/defaults"
+    if [ -d "$CACHE_DIR" ]; then
+        python3 "$SCRIPT_DIR/refresh.py" refresh \
+            --src "$SRC_DIR" --cache "$CACHE_DIR" "$SCRIPT_DIR/patches"
+    fi
+    if write_gn_args || [ ! -f "$SRC_DIR/out/Default/build.ninja" ]; then
+        (cd "$SRC_DIR" && gn gen out/Default)
+    fi
+fi
+
+# Determine parallel jobs conservatively for memory stability (LTO/Blink links are RAM-heavy)
+MEM_GB=$(awk '/MemTotal/ {printf "%d", $2/1024/1024}' /proc/meminfo)
+CPU_CORES=$(nproc)
+if [ "$MEM_GB" -le 18 ]; then
+    JOBS=2
+elif [ "$CPU_CORES" -gt 4 ]; then
+    JOBS=4
+else
+    JOBS="$CPU_CORES"
+fi
+echo "[quantanium] host RAM=${MEM_GB}GB CPU=${CPU_CORES} -> autoninja -j${JOBS} target=${GN_TARGET}"
+
+# Resource & root-disk watchdog (cleans root caches <4GB, sends graceful SIGINT <2GB)
+DISK_STOP_FLAG="$CHROMIUM_ROOT/.tmp/disk_pause.flag"
+rm -f "$DISK_STOP_FLAG"
+NINJA_PID_FILE="$CHROMIUM_ROOT/.tmp/autoninja.pid"
+rm -f "$NINJA_PID_FILE"
+
+quantanium_sample_resources() {
+    local diag_log="$DIAG_DIR/stage-resources.txt"
+    while true; do
+        local root_avail_mb
+        root_avail_mb=$(df -Pm / | awk 'NR==2 {print $4}')
+        {
+            echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) root_free=${root_avail_mb}MB ==="
+            free -m | head -n 3
+        } >> "$diag_log"
+
+        if [ "$root_avail_mb" -lt 4096 ]; then
+            echo "[quantanium] WARNING: root free ${root_avail_mb}MB < 4GB, pruning apt/tmp" >> "$diag_log"
+            sudo apt-get clean >/dev/null 2>&1 || true
+            rm -rf /tmp/pip-* /root/.cache/pip >/dev/null 2>&1 || true
+        fi
+        root_avail_mb=$(df -Pm / | awk 'NR==2 {print $4}')
+        if [ "$root_avail_mb" -lt 2048 ] && [ -f "$NINJA_PID_FILE" ]; then
+            echo "[quantanium] CRITICAL: root free ${root_avail_mb}MB < 2GB; signaling graceful checkpoint" >> "$diag_log"
+            touch "$DISK_STOP_FLAG"
+            local pid
+            pid=$(cat "$NINJA_PID_FILE" 2>/dev/null || true)
+            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+                kill -INT "-$pid" 2>/dev/null || kill -INT "$pid" 2>/dev/null || true
+            fi
+            break
+        fi
+        sleep 30
+    done
+}
+
+quantanium_sample_resources &
+WATCHDOG_PID=$!
+
+wait_for_siso_flush() {
+    local waited=0
+    while pgrep -x siso >/dev/null 2>&1 && [ "$waited" -lt 240 ]; do
+        sleep 2
+        waited=$((waited + 2))
+    done
+    if pgrep -x siso >/dev/null 2>&1; then
+        echo "[quantanium] WARNING: siso still running after 240s; forcing termination" >&2
+        pkill -9 -x siso || true
+    fi
+}
+
+run_compile_slice() {
+    local slice_min="$1"
+    local rc=0
+    if [ "$slice_min" -le 0 ]; then
+        return 124
+    fi
+    echo "[quantanium] running autoninja slice (${slice_min}m)..."
+    set +e
+    (
+        cd "$SRC_DIR"
+        setsid timeout -s INT -k 5m "${slice_min}m" \
+            autoninja -C out/Default -j"$JOBS" "$GN_TARGET" &
+        local child=$!
+        echo "$child" > "$NINJA_PID_FILE"
+        wait "$child"
+    )
+    rc=$?
+    set -e
+    rm -f "$NINJA_PID_FILE"
+    wait_for_siso_flush
+    return "$rc"
+}
+
+SLICE1_MIN=$(( QUANTANIUM_CHECKPOINT_BUDGET_MIN * QUANTANIUM_SLICE_RATIO / 100 ))
+SLICE2_MIN=$(( QUANTANIUM_CHECKPOINT_BUDGET_MIN - SLICE1_MIN ))
+
+RC=0
+if run_compile_slice "$SLICE1_MIN"; then
+    RC=0
+else
+    RC=$?
+    if [ "$RC" -eq 124 ] && [ ! -f "$DISK_STOP_FLAG" ] && [ "$SLICE2_MIN" -gt 10 ]; then
+        echo "[quantanium] slice 1 reached checkpoint boundary; starting slice 2 (${SLICE2_MIN}m)"
+        if run_compile_slice "$SLICE2_MIN"; then
+            RC=0
+        else
+            RC=$?
+        fi
+    fi
+fi
+
+kill "$WATCHDOG_PID" >/dev/null 2>&1 || true
+wait "$WATCHDOG_PID" >/dev/null 2>&1 || true
+
+# Copy Siso output diagnostics for CI summary
+if [ -f "$SRC_DIR/out/Default/siso_output" ]; then
+    tail -n 200 "$SRC_DIR/out/Default/siso_output" > "$DIAG_DIR/siso_output_tail.txt" || true
+fi
+
+if [ -f "$DISK_STOP_FLAG" ] || [ "$RC" -eq 124 ]; then
+    echo "[quantanium] graceful checkpoint stop (rc=$RC); build state preserved for next stage."
+    exit 0
+fi
+
+if [ "$RC" -ne 0 ]; then
+    echo "[quantanium] FATAL: autoninja exited with code $RC" >&2
+    if [ -f "$DIAG_DIR/siso_output_tail.txt" ]; then
+        echo "--- siso_output tail ---" >&2
+        cat "$DIAG_DIR/siso_output_tail.txt" >&2
+    fi
+    exit "$RC"
+fi
+
+# Build completed! Verify, sign, archive symbols, and stamp finished.mark
+echo "[quantanium] build target $GN_TARGET finished cleanly; packaging outputs..."
+OUT_NAME="Quantanium-Engine-${CHROMIUM_PIN}-${QUANTANIUM_TARGET_CPU}-${ENGINE_BUILD_MODE}.${ARTIFACT_EXT}"
+OUT_PATH="$RELEASE_DIR/$OUT_NAME"
+
+if [ "$QUANTANIUM_KIND" = "apk" ]; then
+    RAW_OUT="$SRC_DIR/out/Default/apks/ChromePublic.apk"
+    if [ ! -f "$RAW_OUT" ]; then
+        echo "[quantanium] FATAL: expected APK missing at $RAW_OUT" >&2
+        exit 1
+    fi
+    AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n1 || true)
+    if [ -n "$AAPT2" ]; then
+        "$AAPT2" dump badging "$RAW_OUT" | head -n 5 | tee "$DIAG_DIR/badging.txt"
+    fi
+    if [ "$ENGINE_BUILD_MODE" = "release" ]; then
+        sign_apk_release "$RAW_OUT" "$OUT_PATH"
+    else
+        sign_apk_debug "$RAW_OUT" "$OUT_PATH"
+    fi
+else
+    RAW_OUT="$SRC_DIR/out/Default/apks/ChromePublic.aab"
+    if [ ! -f "$RAW_OUT" ]; then
+        echo "[quantanium] FATAL: expected AAB missing at $RAW_OUT" >&2
+        exit 1
+    fi
+    if [ "$ENGINE_BUILD_MODE" = "release" ]; then
+        sign_bundle_release "$RAW_OUT" "$OUT_PATH"
+    else
+        echo "[quantanium] FATAL: debug mode only supports apk output; select release for bundle" >&2
+        exit 1
+    fi
+fi
+
+(
+    cd "$RELEASE_DIR"
+    sha256sum "$OUT_NAME" > SHA256SUMS.txt
+)
+
+mkdir -p "$RELEASE_DIR/symbols"
+if [ -f "$SRC_DIR/out/Default/apks/ChromePublic.apk.mapping" ]; then
+    cp "$SRC_DIR/out/Default/apks/ChromePublic.apk.mapping" \
+       "$RELEASE_DIR/symbols/Quantanium-Engine-${CHROMIUM_PIN}-${QUANTANIUM_TARGET_CPU}-${ENGINE_BUILD_MODE}.mapping"
+fi
+if [ -f "$SRC_DIR/out/Default/lib.unstripped/libchrome.so" ]; then
+    zstd -T0 -9 -f "$SRC_DIR/out/Default/lib.unstripped/libchrome.so" \
+        -o "$RELEASE_DIR/symbols/libchrome-${CHROMIUM_PIN}-${QUANTANIUM_TARGET_CPU}-${ENGINE_BUILD_MODE}.so.zst"
+fi
+
+echo "$CHROMIUM_PIN" > "$RELEASE_DIR/version.txt"
+date -u +%Y-%m-%dT%H:%M:%SZ > "$RELEASE_DIR/finished.mark"
+echo "[quantanium] release packaged at $OUT_PATH"

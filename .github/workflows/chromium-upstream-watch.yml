@@ -1,0 +1,133 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Chromium Upstream Watch
+
+on:
+  schedule:
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+    inputs:
+      target_version:
+        description: 'Optional Chromium version override (empty = latest Android Stable)'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+jobs:
+  check-upstream:
+    name: Check Chromium Stable & Test Quantanium Patches
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fetch latest Chromium Android Stable version
+        id: upstream
+        shell: bash
+        env:
+          OVERRIDE: ${{ inputs.target_version }}
+        run: |
+          set -euo pipefail
+          PINNED=$(tr -d '[:space:]' < engine/chromium.pin)
+          if [ -n "$OVERRIDE" ]; then
+            LATEST="$OVERRIDE"
+          else
+            LATEST=$(curl -fsSL "https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Android&num=1" \
+              | python3 -c "import json,sys; d=json.load(sys.stdin); print(d[0]['version'])")
+          fi
+          echo "pinned=$PINNED" >> "$GITHUB_OUTPUT"
+          echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
+          if [ "$PINNED" = "$LATEST" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "[quantanium] pinned=$PINNED latest=$LATEST"
+
+      - name: Verify Quantanium patches against target Chromium tag
+        id: check
+        if: steps.upstream.outputs.changed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          python3 engine/tools/check_patches.py \
+            --version "${{ steps.upstream.outputs.latest }}" \
+            --patches engine/patches \
+            --json-out /tmp/patch-report.json
+          rc=$?
+          set -e
+          all_clean=$(python3 -c "import json; print(str(json.load(open('/tmp/patch-report.json'))['all_clean']).lower())")
+          echo "all_clean=$all_clean" >> "$GITHUB_OUTPUT"
+          cat /tmp/patch-report.json
+
+      - name: Create upgrade PR with patch compatibility report
+        if: steps.upstream.outputs.changed == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.upstream.outputs.latest }}
+          PINNED: ${{ steps.upstream.outputs.pinned }}
+          ALL_CLEAN: ${{ steps.check.outputs.all_clean }}
+          AUTO_BUILD: ${{ vars.AUTO_UPGRADE_BUILD || 'false' }}
+        run: |
+          set -euo pipefail
+          BRANCH="chore/chromium-${LATEST}"
+          git config user.name "quantanium-bot"
+          git config user.email "bot@users.noreply.github.com"
+
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null 2>&1; then
+            echo "[quantanium] upgrade branch $BRANCH already exists; skipping duplicate PR."
+            exit 0
+          fi
+
+          git checkout -b "$BRANCH"
+          echo "$LATEST" > engine/chromium.pin
+          git add engine/chromium.pin
+          git commit -m "chore(engine): bump Chromium pin from ${PINNED} to ${LATEST}"
+          git push -u origin "$BRANCH"
+
+          BODY_FILE=/tmp/pr-body.md
+          python3 - "$PINNED" "$LATEST" "$ALL_CLEAN" > "$BODY_FILE" <<'PY'
+          import json, sys
+          pinned, latest, all_clean = sys.argv[1], sys.argv[2], sys.argv[3]
+          rep = json.load(open('/tmp/patch-report.json'))
+          print(f"Automated Chromium upstream release detected for **Android Stable**.\n")
+          print(f"- **Current pin:** `{pinned}`")
+          print(f"- **Upstream release:** `{latest}`")
+          print(f"- **All patches clean:** `{all_clean}`\n")
+          print("### Patch Compatibility Check (`engine/tools/check_patches.py`)\n")
+          print("| Patch | Status | Notes |")
+          print("| --- | --- | --- |")
+          for item in rep['results']:
+              status = "✅ OK" if item['clean'] else "❌ CONFLICT"
+              detail = (item.get('detail') or '').replace('\n', ' ').replace('|', '/')[:160]
+              print(f"| `{item['patch']}` | {status} | {detail} |")
+          if all_clean == 'true':
+              print("\nAll Quantanium patches applied cleanly against `" + latest + "`. Ready to merge and run **Chromium Engine Build**.")
+          else:
+              print("\n⚠️ One or more patches conflicted against `" + latest + "`. Refresh the conflicted patch before building.")
+          PY
+
+          if ! gh pr create \
+            --base main \
+            --head "$BRANCH" \
+            --title "chore(engine): upgrade Chromium to ${LATEST}" \
+            --body-file "$BODY_FILE"; then
+            echo "[quantanium] PR creation not permitted; opening tracking issue instead."
+            gh issue create \
+              --title "Chromium ${LATEST} available (patch check: clean=${ALL_CLEAN})" \
+              --body-file "$BODY_FILE" || true
+          fi
+
+          if [ "$AUTO_BUILD" = "true" ] && [ "$ALL_CLEAN" = "true" ]; then
+            echo "[quantanium] AUTO_UPGRADE_BUILD=true & all patches clean; dispatching release arm64 build..."
+            gh workflow run chromium-build.yml -f mode=release -f arch=arm64 -f kind=apk || true
+          fi

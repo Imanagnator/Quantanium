@@ -1,0 +1,165 @@
+From d559fe6eb515f8c428957214734ee07205a74ed8 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Sun, 6 Dec 2026 14:11:54 +0000
+Subject: [PATCH 4/7] Show extensions toolbar and popups on phones
+
+---
+ .../ExtensionActionListCoordinator.java           |  4 ++++
+ .../extensions/ExtensionActionListMediator.java   | 14 ++++++--------
+ .../toolbar/extensions/ExtensionActionPopup.java  |  6 ++++++
+ .../extensions/ExtensionsToolbarCoordinator.java  |  3 +++
+ .../ExtensionsToolbarCoordinatorImpl.java         |  7 +++++++
+ .../chrome/browser/toolbar/top/ToolbarPhone.java  | 15 +++++++++++++++
+ 6 files changed, 41 insertions(+), 8 deletions(-)
+
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionActionListCoordinator.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionActionListCoordinator.java
+index 348709b..ce18c71 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionActionListCoordinator.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionActionListCoordinator.java
+@@ -227,6 +227,10 @@ public class ExtensionActionListCoordinator implements Destroyable {
+     }
+ 
+     public class RecyclerViewDelegate {
++        public View getContainerView() {
++            return mContainer;
++        }
++
+         /**
+          * Retrieves the view representing the button for a specific extension action.
+          *
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionActionListMediator.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionActionListMediator.java
+index da03f2a..f1f7f2e 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionActionListMediator.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionActionListMediator.java
+@@ -712,12 +712,8 @@ class ExtensionActionListMediator implements Destroyable {
+ 
+         ListMenuButton buttonView =
+                 (ListMenuButton) mRecyclerViewDelegate.getButtonViewForId(actionId);
+-        if (buttonView == null) {
+-            contents.destroy();
+-            mActionState = new ActionState.Idle();
+-            undoPopout();
+-            return;
+-        }
++        View anchorView =
++                buttonView != null ? buttonView : mRecyclerViewDelegate.getContainerView();
+ 
+         Activity activity = mWindowAndroid.getActivity().get();
+         if (activity == null) {
+@@ -730,13 +726,15 @@ class ExtensionActionListMediator implements Destroyable {
+         // the "pressed" look while loading the action popup too. For context menu {@link
+         // ListMenuButton} already handles this, but not for popup where we show the window
+         // ourselves.
+-        buttonView.setIsPressed(true);
++        if (buttonView != null) {
++            buttonView.setIsPressed(true);
++        }
+ 
+         ExtensionActionPopup popup =
+                 new ExtensionActionPopup(
+                         activity,
+                         mWindowAndroid,
+-                        buttonView,
++                        anchorView,
+                         actionId,
+                         contents,
+                         mContextMenuPopulatorFactory,
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionActionPopup.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionActionPopup.java
+index 157f6a2..5964e7c 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionActionPopup.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionActionPopup.java
+@@ -33,6 +33,7 @@ import org.chromium.components.thinwebview.internal.ThinWebViewContextMenuItemDe
+ import org.chromium.content_public.browser.WebContents;
+ import org.chromium.content_public.browser.selection.SelectionDropdownMenuDelegate;
+ import org.chromium.ui.base.ActivityWindowAndroid;
++import org.chromium.ui.base.DeviceFormFactor;
+ import org.chromium.ui.base.ViewAndroidDelegate;
+ import org.chromium.ui.base.ViewUtils;
+ import org.chromium.ui.base.WindowAndroid;
+@@ -119,6 +120,11 @@ class ExtensionActionPopup implements Destroyable {
+                 windowAndroid,
+                 WebContents.createDefaultInternalsHolder());
+ 
++        if (!DeviceFormFactor.isNonMultiDisplayContextOnTablet(activity)) {
++            View decorView = activity.getWindow().getDecorView();
++            webContents.setSize(decorView.getWidth(), decorView.getHeight());
++        }
++
+         mPopupWindowAndroid =
+                 new ActivityWindowAndroid(
+                         activity,
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinator.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinator.java
+index 3ba8227..a03020e 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinator.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinator.java
+@@ -135,6 +135,9 @@ public interface ExtensionsToolbarCoordinator extends ChromeAndroidTaskFeature,
+     /** Shows the extensions menu programmatically. */
+     void showExtensionsMenu();
+ 
++    /** Runs the primary action or popup for an extension by ID. */
++    void runAction(String actionId);
++
+     /** Returns the {@link ToolbarWidthConsumer} for the popped out action. */
+     ToolbarWidthConsumer getPoppedOutActionWidthConsumer();
+ 
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinatorImpl.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinatorImpl.java
+index 5ab7710..74b00c6 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinatorImpl.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsToolbarCoordinatorImpl.java
+@@ -37,6 +37,7 @@ import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTask;
+ import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTaskFeature.InitInfo;
+ import org.chromium.chrome.browser.ui.extensions.ExtensionActionsBridge;
+ import org.chromium.chrome.browser.ui.extensions.ExtensionsToolbarBridge;
++import org.chromium.chrome.browser.ui.toolbar.InvocationSource;
+ import org.chromium.chrome.browser.user_education.IphCommandBuilder;
+ import org.chromium.chrome.browser.user_education.UserEducationHelper;
+ import org.chromium.components.embedder_support.contextmenu.ContextMenuPopulatorFactory;
+@@ -314,6 +315,12 @@ public class ExtensionsToolbarCoordinatorImpl
+                 backgroundResource);
+     }
+ 
++    @Override
++    public void runAction(String actionId) {
++        if (mIsDestroyed) return;
++        mExtensionActionListCoordinator.executeUserAction(actionId, InvocationSource.MENU_ENTRY);
++    }
++
+     @Override
+     public void showExtensionsMenu() {
+         mShowExtensionsMenuPending = true;
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarPhone.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarPhone.java
+index 5c44a56..7dc94fd 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarPhone.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarPhone.java
+@@ -1702,6 +1702,8 @@ public class ToolbarPhone extends ToolbarLayout
+             canvas.restore();
+         }
+ 
++        drawExtensionsContainer(canvas);
++
+         // Draw the signin button if visible.
+         if (mSigninButtonCoordinator != null && mSigninButtonCoordinator.isVisible()) {
+             View signinButtonView = mSigninButtonCoordinator.getViewForDrawing();
+@@ -1845,6 +1847,19 @@ public class ToolbarPhone extends ToolbarLayout
+         return new Rect(left, top, right, bottom);
+     }
+ 
++    private void drawExtensionsContainer(Canvas canvas) {
++        View container = findViewById(R.id.extensions_toolbar_container);
++        if (container == null
++                || container.getVisibility() == View.GONE
++                || container.getWidth() == 0) {
++            return;
++        }
++        canvas.save();
++        ViewUtils.translateCanvasToView(mToolbarButtonsContainer, container, canvas);
++        container.draw(canvas);
++        canvas.restore();
++    }
++
+     private boolean drawLocationBar(Canvas canvas, long drawingTime) {
+         TraceEvent.begin("ToolbarPhone.drawLocationBar");
+         boolean clipped = false;
+-- 
+2.39.5
+

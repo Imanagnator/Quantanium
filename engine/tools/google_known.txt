@@ -1,0 +1,2 @@
+# Quantanium Chromium baseline for google_scan.py
+# Populated automatically via --update on first full Chromium checkout.

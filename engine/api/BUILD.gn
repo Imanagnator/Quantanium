@@ -1,0 +1,18 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+
+import("//build/config/android/rules.gni")
+
+android_library("api_java") {
+  sources = [
+    "java/src/com/quantanium/browser/api/ExtensionInfo.java",
+    "java/src/com/quantanium/browser/api/ExtensionsApi.java",
+    "java/src/com/quantanium/browser/api/NavigationApi.java",
+    "java/src/com/quantanium/browser/api/QuantaniumCore.java",
+    "java/src/com/quantanium/browser/api/Subscription.java",
+    "java/src/com/quantanium/browser/api/TabInfo.java",
+    "java/src/com/quantanium/browser/api/TabsApi.java",
+    "java/src/com/quantanium/browser/api/UiProvider.java",
+  ]
+  deps = [ "//third_party/androidx:androidx_annotation_annotation_java" ]
+}

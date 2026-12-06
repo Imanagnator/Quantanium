@@ -1,0 +1,90 @@
+From 4bfc7ed3910f78b7d82abe98898669feee5d9da7 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Sun, 6 Dec 2026 14:11:54 +0000
+Subject: [PATCH 1/7] Add Quantanium core build targets
+
+---
+ chrome/android/BUILD.gn         | 7 +++++++
+ chrome/browser/BUILD.gn         | 1 +
+ chrome/browser/metrics/BUILD.gn | 1 +
+ chrome/browser/prefs/BUILD.gn   | 1 +
+ 4 files changed, 10 insertions(+)
+
+diff --git a/chrome/android/BUILD.gn b/chrome/android/BUILD.gn
+index 31655cd..9cc3956 100644
+--- a/chrome/android/BUILD.gn
++++ b/chrome/android/BUILD.gn
+@@ -8,6 +8,7 @@ import("//build/toolchain/gcc_toolchain.gni")
+ 
+ import("//chrome/android/chrome_common_shared_library.gni")
+ import("//chrome/android/modules/chrome_feature_module_tmpl.gni")
++import("//quantanium/bridge/bridge_sources.gni")
+ import("//components/supervised_user/buildflags.gni")
+ 
+ assert(!is_cronet_build)
+@@ -288,6 +289,7 @@ if (_is_default_toolchain) {
+ 
+   android_library("chrome_java") {
+     deps = [
++      "//quantanium/api:api_java",
+       ":base_module_java",
+       ":chrome_app_java_resources",
+       ":chrome_public_apk_template_resources",
+@@ -886,6 +888,10 @@ if (_is_default_toolchain) {
+ 
+     # From java_sources.gni.
+     sources = chrome_java_sources
++    sources += quantanium_bridge_java_sources
++    if (quantanium_ui_java != "") {
++      deps += [ quantanium_ui_java ]
++    }
+ 
+     # Include sources from feed_java_sources.gni.
+     sources += feed_java_sources
+@@ -2755,6 +2761,7 @@ if (_is_default_toolchain) {
+ 
+   generate_jni("chrome_jni_headers") {
+     sources = [
++      "//quantanium/bridge/java/src/com/quantanium/browser/bridge/ExtensionsImpl.java",
+       "../browser/share/android/java/src/org/chromium/chrome/browser/share/BitmapDownloadRequest.java",
+       "../browser/share/android/java/src/org/chromium/chrome/browser/share/link_to_text/LinkToTextBridge.java",
+       "../browser/share/android/java/src/org/chromium/chrome/browser/share/long_screenshots/bitmap_generation/LongScreenshotsTabService.java",
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 5386c52..e12418e 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -4115,6 +4115,7 @@ source_set("browser") {
+   # block with the `enable_extensions` block above.
+   if (enable_desktop_android_extensions) {
+     deps += [
++      "//quantanium/bridge:native",
+       "//chrome/browser/ui/android/extensions",
+       "//chrome/browser/ui/android/extensions/browser_window_helper/internal",
+       "//chrome/browser/ui/android/extensions/side_panel/internal",
+diff --git a/chrome/browser/metrics/BUILD.gn b/chrome/browser/metrics/BUILD.gn
+index ccb65df..1d42e20 100644
+--- a/chrome/browser/metrics/BUILD.gn
++++ b/chrome/browser/metrics/BUILD.gn
+@@ -273,6 +273,7 @@ source_set("impl") {
+   public_deps = [ ":metrics" ]
+ 
+   deps = [
++    "//quantanium/defaults",
+     "//build/config/compiler:compiler_buildflags",
+     "//chrome/browser:browser_process_platform_part",
+     "//chrome/browser:buildflags",
+diff --git a/chrome/browser/prefs/BUILD.gn b/chrome/browser/prefs/BUILD.gn
+index fd4a1c2..8302a00 100644
+--- a/chrome/browser/prefs/BUILD.gn
++++ b/chrome/browser/prefs/BUILD.gn
+@@ -59,6 +59,7 @@ source_set("impl") {
+   deps = [
+     ":prefs",
+     ":util",
++    "//quantanium/defaults",
+     "//chrome/browser:browser_process",
+     "//chrome/browser:browser_process_impl",
+     "//chrome/browser:chrome_content_browser_client",
+-- 
+2.39.5
+

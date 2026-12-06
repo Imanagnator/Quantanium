@@ -1,0 +1,24 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+
+source_set("defaults") {
+  sources = [
+    "quantanium_defaults.cc",
+    "quantanium_defaults.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/preloading:prefs",
+    "//chrome/common:constants",
+    "//components/autofill/core/common",
+    "//components/content_settings/core/browser",
+    "//components/content_settings/core/common",
+    "//components/embedder_support",
+    "//components/metrics:metrics_pref_names",
+    "//components/password_manager/core/common",
+    "//components/payments/core",
+    "//components/pref_registry",
+    "//components/prefs",
+    "//components/safe_browsing/core/common:safe_browsing_prefs",
+  ]
+}

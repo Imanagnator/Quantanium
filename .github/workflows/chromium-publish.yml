@@ -1,0 +1,96 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Chromium Publish Release
+
+on:
+  workflow_run:
+    workflows: ["Chromium Engine Build"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Completed Chromium Engine Build run ID to publish'
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+  id-token: write
+  attestations: write
+
+jobs:
+  publish:
+    name: Attest & Create Draft GitHub Release
+    runs-on: ubuntu-24.04
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Locate finished engine artifact
+        id: find_art
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGET_RUN: ${{ inputs.run_id != '' && inputs.run_id || github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          ART_NAME=$(gh api "/repos/${REPO}/actions/runs/${TARGET_RUN}/artifacts?per_page=100" \
+            | jq -r '[.artifacts[] | select(.name | startswith("quantanium-engine-")) | .name] | first // ""')
+          if [ -z "$ART_NAME" ]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "[quantanium] no quantanium-engine-* artifact found in run $TARGET_RUN"
+            exit 0
+          fi
+          echo "found=true" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=$ART_NAME" >> "$GITHUB_OUTPUT"
+          echo "run_id=$TARGET_RUN" >> "$GITHUB_OUTPUT"
+
+      - name: Download engine release artifact
+        if: steps.find_art.outputs.found == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.find_art.outputs.artifact_name }}
+          path: ${{ github.workspace }}/publish-dist
+          run-id: ${{ steps.find_art.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Verify checksums & resolve tag
+        id: meta
+        if: steps.find_art.outputs.found == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd publish-dist
+          sha256sum -c SHA256SUMS.txt
+          PIN=$(tr -d '[:space:]' < version.txt)
+          TAG="engine-v${PIN}-r${{ steps.find_art.outputs.run_id }}"
+          echo "pin=$PIN" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          rm -f finished.mark version.txt
+
+      - name: Attest build provenance
+        if: steps.find_art.outputs.found == 'true'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            publish-dist/*.apk
+            publish-dist/*.aab
+            publish-dist/SHA256SUMS.txt
+
+      - name: Create Draft GitHub Release
+        if: steps.find_art.outputs.found == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Quantanium Chromium Engine ${{ steps.meta.outputs.pin }}"
+          draft: true
+          generate_release_notes: true
+          files: |
+            publish-dist/*.apk
+            publish-dist/*.aab
+            publish-dist/SHA256SUMS.txt
+            publish-dist/symbols/*

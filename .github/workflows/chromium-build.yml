@@ -1,0 +1,644 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Chromium Engine Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Build mode (release uses permanent keystore; debug uses debug keystore)'
+        required: true
+        default: 'release'
+        type: choice
+        options:
+          - release
+          - debug
+      arch:
+        description: 'Target CPU architecture'
+        required: true
+        default: 'arm64'
+        type: choice
+        options:
+          - arm64
+          - x64
+      kind:
+        description: 'Output package format (release supports apk/bundle; debug supports apk)'
+        required: true
+        default: 'apk'
+        type: choice
+        options:
+          - apk
+          - bundle
+      resume_run_id:
+        description: 'Optional workflow run ID to resume from an earlier checkpoint'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: chromium-engine-${{ inputs.mode }}-${{ inputs.arch }}-${{ inputs.kind }}
+  cancel-in-progress: false
+
+jobs:
+  build-1:
+    name: Stage 01
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '1'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+          resume_run_id: ${{ inputs.resume_run_id }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-2:
+    name: Stage 02
+    needs: build-1
+    if: ${{ !cancelled() && needs.build-1.outputs.finished != 'true' && needs.build-1.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '2'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-3:
+    name: Stage 03
+    needs: build-2
+    if: ${{ !cancelled() && needs.build-2.outputs.finished != 'true' && needs.build-2.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '3'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-4:
+    name: Stage 04
+    needs: build-3
+    if: ${{ !cancelled() && needs.build-3.outputs.finished != 'true' && needs.build-3.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '4'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-5:
+    name: Stage 05
+    needs: build-4
+    if: ${{ !cancelled() && needs.build-4.outputs.finished != 'true' && needs.build-4.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '5'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-6:
+    name: Stage 06
+    needs: build-5
+    if: ${{ !cancelled() && needs.build-5.outputs.finished != 'true' && needs.build-5.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '6'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-7:
+    name: Stage 07
+    needs: build-6
+    if: ${{ !cancelled() && needs.build-6.outputs.finished != 'true' && needs.build-6.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '7'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-8:
+    name: Stage 08
+    needs: build-7
+    if: ${{ !cancelled() && needs.build-7.outputs.finished != 'true' && needs.build-7.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '8'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-9:
+    name: Stage 09
+    needs: build-8
+    if: ${{ !cancelled() && needs.build-8.outputs.finished != 'true' && needs.build-8.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '9'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-10:
+    name: Stage 10
+    needs: build-9
+    if: ${{ !cancelled() && needs.build-9.outputs.finished != 'true' && needs.build-9.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '10'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-11:
+    name: Stage 11
+    needs: build-10
+    if: ${{ !cancelled() && needs.build-10.outputs.finished != 'true' && needs.build-10.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '11'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-12:
+    name: Stage 12
+    needs: build-11
+    if: ${{ !cancelled() && needs.build-11.outputs.finished != 'true' && needs.build-11.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '12'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-13:
+    name: Stage 13
+    needs: build-12
+    if: ${{ !cancelled() && needs.build-12.outputs.finished != 'true' && needs.build-12.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '13'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-14:
+    name: Stage 14
+    needs: build-13
+    if: ${{ !cancelled() && needs.build-13.outputs.finished != 'true' && needs.build-13.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '14'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-15:
+    name: Stage 15
+    needs: build-14
+    if: ${{ !cancelled() && needs.build-14.outputs.finished != 'true' && needs.build-14.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '15'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-16:
+    name: Stage 16
+    needs: build-15
+    if: ${{ !cancelled() && needs.build-15.outputs.finished != 'true' && needs.build-15.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '16'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-17:
+    name: Stage 17
+    needs: build-16
+    if: ${{ !cancelled() && needs.build-16.outputs.finished != 'true' && needs.build-16.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '17'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-18:
+    name: Stage 18
+    needs: build-17
+    if: ${{ !cancelled() && needs.build-17.outputs.finished != 'true' && needs.build-17.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '18'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-19:
+    name: Stage 19
+    needs: build-18
+    if: ${{ !cancelled() && needs.build-18.outputs.finished != 'true' && needs.build-18.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '19'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-20:
+    name: Stage 20
+    needs: build-19
+    if: ${{ !cancelled() && needs.build-19.outputs.finished != 'true' && needs.build-19.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '20'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-21:
+    name: Stage 21
+    needs: build-20
+    if: ${{ !cancelled() && needs.build-20.outputs.finished != 'true' && needs.build-20.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '21'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-22:
+    name: Stage 22
+    needs: build-21
+    if: ${{ !cancelled() && needs.build-21.outputs.finished != 'true' && needs.build-21.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '22'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-23:
+    name: Stage 23
+    needs: build-22
+    if: ${{ !cancelled() && needs.build-22.outputs.finished != 'true' && needs.build-22.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '23'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
+
+  build-24:
+    name: Stage 24
+    needs: build-23
+    if: ${{ !cancelled() && needs.build-23.outputs.finished != 'true' && needs.build-23.outputs.fatal != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    outputs:
+      finished: ${{ steps.stage.outputs.finished }}
+      fatal: ${{ steps.stage.outputs.fatal }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: stage
+        uses: ./.github/actions/chromium-stage
+        with:
+          stage: '24'
+          mode: ${{ inputs.mode }}
+          arch: ${{ inputs.arch }}
+          kind: ${{ inputs.kind }}
+        env:
+          UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}

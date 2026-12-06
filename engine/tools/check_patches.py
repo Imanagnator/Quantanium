@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+"""Fast (<5s) Chromium patch compatibility checker against any upstream tag via Gitiles."""
+
+import argparse
+import base64
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+DIFF_HEADER = re.compile(r'^diff --git a/(.+?) b/(.+?)$', re.M)
+
+
+def collect_patches(patch_dir: str):
+    return [
+        os.path.join(patch_dir, name)
+        for name in sorted(os.listdir(patch_dir))
+        if name.endswith('.patch')
+    ]
+
+
+def collect_paths(patches):
+    paths = set()
+    for p in patches:
+        with open(p, encoding='utf-8', errors='replace') as f:
+            for a, b in DIFF_HEADER.findall(f.read()):
+                paths.add(a)
+                paths.add(b)
+    return sorted(paths)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--version', required=True, help='Chromium tag, e.g. 159.0.8154.58')
+    parser.add_argument('--patches', default='engine/patches')
+    parser.add_argument('--json-out', default='')
+    args = parser.parse_args()
+
+    patches = collect_patches(args.patches)
+    paths = collect_paths(patches)
+    work = tempfile.mkdtemp(prefix='quantanium-patch-check-')
+    results = []
+    all_clean = True
+
+    try:
+        for rel in paths:
+            url = f'https://chromium.googlesource.com/chromium/src/+/refs/tags/{args.version}/{rel}?format=TEXT'
+            dst = os.path.join(work, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with urllib.request.urlopen(url, timeout=20) as r:
+                data = base64.b64decode(r.read())
+            with open(dst, 'wb') as f:
+                f.write(data)
+
+        env = dict(os.environ)
+        env.update({
+            'GIT_AUTHOR_NAME': 'quantanium-bot',
+            'GIT_AUTHOR_EMAIL': 'bot@quantanium.local',
+            'GIT_COMMITTER_NAME': 'quantanium-bot',
+            'GIT_COMMITTER_EMAIL': 'bot@quantanium.local',
+        })
+        subprocess.run(['git', 'init', '-q'], cwd=work, env=env, check=True)
+        subprocess.run(['git', 'add', '-A'], cwd=work, env=env, check=True)
+        subprocess.run(['git', 'commit', '-q', '--allow-empty', '-m', f'upstream {args.version}'],
+                       cwd=work, env=env, check=True)
+
+        for p in patches:
+            name = os.path.basename(p)
+            proc = subprocess.run(
+                ['git', 'am', '-3', '--whitespace=nowarn', os.path.abspath(p)],
+                cwd=work, env=env, capture_output=True, text=True
+            )
+            ok = proc.returncode == 0
+            if not ok:
+                all_clean = False
+                subprocess.run(['git', 'am', '--abort'], cwd=work, env=env, capture_output=True)
+            results.append({
+                'patch': name,
+                'clean': ok,
+                'detail': '' if ok else (proc.stderr or proc.stdout).strip()[:400],
+            })
+            print(f"[{'OK' if ok else 'CONFLICT'}] {name}")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    report = {'version': args.version, 'all_clean': all_clean, 'results': results}
+    if args.json_out:
+        with open(args.json_out, 'w', encoding='utf-8') as f:
+            json.dump(report, f, indent=2)
+
+    return 0 if all_clean else 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

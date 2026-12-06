@@ -25,4 +25,8 @@ my-upload-key.jks
 *.apk
 *.aab
 /public/assets/aistudio/
-
+/.aistudio/
+/.ckpt-in/
+/.ckpt-out/
+engine/chromium/
+engine/.keys/

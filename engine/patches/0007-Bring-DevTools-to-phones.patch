@@ -1,0 +1,52 @@
+From 64418b3177821952fe263041c488fe43e5f5a35f Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Sun, 6 Dec 2026 14:11:55 +0000
+Subject: [PATCH 7/7] Bring DevTools to phones
+
+---
+ .../chrome/browser/devtools/DevToolsWindowAndroid.java       | 5 +----
+ .../renderer/core/css/resolver/viewport_style_resolver.cc    | 5 +++--
+ 2 files changed, 4 insertions(+), 6 deletions(-)
+
+diff --git a/chrome/browser/devtools/android/java/src/org/chromium/chrome/browser/devtools/DevToolsWindowAndroid.java b/chrome/browser/devtools/android/java/src/org/chromium/chrome/browser/devtools/DevToolsWindowAndroid.java
+index e1c0cda..bd65fa9 100644
+--- a/chrome/browser/devtools/android/java/src/org/chromium/chrome/browser/devtools/DevToolsWindowAndroid.java
++++ b/chrome/browser/devtools/android/java/src/org/chromium/chrome/browser/devtools/DevToolsWindowAndroid.java
+@@ -16,8 +16,6 @@ import org.chromium.chrome.browser.ui.browser_window.ChromeAndroidTask.NativeBro
+ import org.chromium.content_public.browser.ContentFeatureList;
+ import org.chromium.content_public.browser.ContentFeatureMap;
+ import org.chromium.content_public.browser.WebContents;
+-import org.chromium.ui.base.DeviceFormFactor;
+-
+ /** DevToolsWindowAndroid provides an interface to control DevTools windows. */
+ @NullMarked
+ public class DevToolsWindowAndroid {
+@@ -26,8 +24,7 @@ public class DevToolsWindowAndroid {
+     private DevToolsWindowAndroid() {}
+ 
+     public static boolean isDevToolsAvailable(Context context) {
+-        return ContentFeatureMap.isEnabled(ContentFeatureList.ANDROID_DEV_TOOLS_FRONTEND)
+-                && DeviceFormFactor.isNonMultiDisplayContextOnTablet(context);
++        return ContentFeatureMap.isEnabled(ContentFeatureList.ANDROID_DEV_TOOLS_FRONTEND);
+     }
+ 
+     public static boolean isDevToolsAllowedFor(
+diff --git a/third_party/blink/renderer/core/css/resolver/viewport_style_resolver.cc b/third_party/blink/renderer/core/css/resolver/viewport_style_resolver.cc
+index 386519f..6d086a4 100644
+--- a/third_party/blink/renderer/core/css/resolver/viewport_style_resolver.cc
++++ b/third_party/blink/renderer/core/css/resolver/viewport_style_resolver.cc
+@@ -93,8 +93,9 @@ ViewportDescription ViewportStyleResolver::ResolveViewportDescription(
+ 
+ void ViewportStyleResolver::Resolve() {
+   mojom::blink::ViewportStyle viewport_style =
+-      document_->GetSettings() ? document_->GetSettings()->GetViewportStyle()
+-                               : mojom::blink::ViewportStyle::kDefault;
++      document_->GetSettings() && !document_->IsViewSource()
++          ? document_->GetSettings()->GetViewportStyle()
++          : mojom::blink::ViewportStyle::kDefault;
+   document_->GetViewportData().SetViewportDescription(
+       ResolveViewportDescription(viewport_style));
+ }
+-- 
+2.39.5
+

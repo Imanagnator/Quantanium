@@ -1,0 +1,13 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+# Overlay applied on top of engine/args.gn when building the Debug engine APK.
+
+chrome_public_manifest_package = "com.quantanium.browser.debug"
+is_official_build = false
+is_debug = false
+is_java_debug = true
+dcheck_always_on = false
+chrome_pgo_phase = 0
+symbol_level = 0
+blink_symbol_level = 0
+v8_symbol_level = 0

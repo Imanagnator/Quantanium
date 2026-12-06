@@ -1,0 +1,16 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+
+source_set("native") {
+  sources = [ "native/extensions_bridge.cc" ]
+  deps = [
+    "//base",
+    "//chrome/android:chrome_jni_headers",
+    "//chrome/browser/extensions",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/toolbar",
+    "//extensions/browser",
+    "//extensions/common",
+    "//url",
+  ]
+}

@@ -1,0 +1,258 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: 'Quantanium Chromium Build Stage'
+description: 'Runs one checkpointed Chromium build stage with dynamic reserve budgeting and dual-slot artifacts'
+
+inputs:
+  stage:
+    description: 'Stage number (1..24)'
+    required: true
+  mode:
+    description: 'release or debug'
+    required: true
+  arch:
+    description: 'arm64 or x64'
+    required: true
+  kind:
+    description: 'apk or bundle'
+    required: true
+  resume_run_id:
+    description: 'Previous workflow run ID to resume from (optional)'
+    required: false
+    default: ''
+
+outputs:
+  finished:
+    description: 'true when APK/AAB finished and signed'
+    value: ${{ steps.state.outputs.finished }}
+  fatal:
+    description: 'true when deterministic compile/config error occurred (stop auto-resume)'
+    value: ${{ steps.state.outputs.fatal }}
+
+runs:
+  using: 'composite'
+  steps:
+    - name: Record stage start & fast-fail signing check
+      id: preflight
+      shell: bash
+      env:
+        MODE: ${{ inputs.mode }}
+        UPLOAD_KEYSTORE_BASE64: ${{ env.UPLOAD_KEYSTORE_BASE64 }}
+        STORE_PASSWORD: ${{ env.STORE_PASSWORD }}
+        KEY_PASSWORD: ${{ env.KEY_PASSWORD }}
+      run: |
+        set -euo pipefail
+        echo "start_ts=$(date +%s)" >> "$GITHUB_OUTPUT"
+        if [ "$MODE" = "release" ]; then
+          if [ -z "${UPLOAD_KEYSTORE_BASE64:-}" ] || [ -z "${STORE_PASSWORD:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "::error::Release build requires UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD secrets. See docs/KEYSTORE_SETUP.md."
+            exit 1
+          fi
+        fi
+
+    - name: Maximize runner build disk & swap
+      uses: easimon/maximize-build-space@v10
+      with:
+        root-reserve-mb: 16384
+        temp-reserve-mb: 2048
+        swap-size-mb: 6144
+        build-mount-path: ${{ github.workspace }}/engine/chromium
+        remove-dotnet: 'true'
+        remove-android: 'false'
+        remove-haskell: 'true'
+        remove-codeql: 'true'
+
+    - name: Reclaim extra root disk space
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo rm -rf /usr/share/swift /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/julia* 2>/dev/null || true
+        sudo apt-get clean >/dev/null 2>&1 || true
+        df -h / "${{ github.workspace }}/engine/chromium"
+
+    - name: Install Chromium build helpers
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq zstd jq binutils lld pkg-config
+
+    - name: Resolve checkpoint slot
+      id: slot
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CHECKPOINT_BASE_NAME: quantanium-ckpt-${{ inputs.mode }}-${{ inputs.arch }}-${{ inputs.kind }}
+        STAGE_NUM: ${{ inputs.stage }}
+        RESUME_RUN_ID: ${{ inputs.resume_run_id }}
+      run: |
+        set -euo pipefail
+        if [ "$STAGE_NUM" = "1" ] && [ -n "$RESUME_RUN_ID" ]; then
+          SRC_RUN_ID="$RESUME_RUN_ID"
+        else
+          SRC_RUN_ID="$GITHUB_RUN_ID"
+        fi
+        echo "source_run_id=$SRC_RUN_ID" >> "$GITHUB_OUTPUT"
+        CHECKPOINT_RUN_ID="$SRC_RUN_ID" bash .github/scripts/checkpoint-slot.sh resolve >> "$GITHUB_OUTPUT"
+
+    - name: Download previous checkpoint artifact (primary slot)
+      id: dl_primary
+      if: steps.slot.outputs.restore_name != ''
+      continue-on-error: true
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ steps.slot.outputs.restore_name }}
+        path: ${{ github.workspace }}/.ckpt-in
+        run-id: ${{ steps.slot.outputs.source_run_id }}
+        github-token: ${{ github.token }}
+
+    - name: Download fallback checkpoint artifact (secondary slot)
+      id: dl_fallback
+      if: steps.slot.outputs.fallback_name != '' && steps.dl_primary.outcome != 'success'
+      continue-on-error: true
+      uses: actions/download-artifact@v4
+      with:
+        name: ${{ steps.slot.outputs.fallback_name }}
+        path: ${{ github.workspace }}/.ckpt-in
+        run-id: ${{ steps.slot.outputs.source_run_id }}
+        github-token: ${{ github.token }}
+
+    - name: Unpack checkpoint & calculate dynamic budget
+      id: budget
+      shell: bash
+      env:
+        QUANTANIUM_CHECKPOINT_KEY: ${{ env.QUANTANIUM_CHECKPOINT_KEY }}
+      run: |
+        set -euo pipefail
+        CKPT_ROOT="${{ github.workspace }}/engine/chromium"
+        mkdir -p "$CKPT_ROOT/diag"
+        RESTORE_START=$(date +%s)
+        if [ -f "${{ github.workspace }}/.ckpt-in/checkpoint.tar.zst" ]; then
+          echo "[quantanium] unpacking checkpoint archive..."
+          bash .github/scripts/pack-checkpoint.sh unpack "$CKPT_ROOT" "${{ github.workspace }}/.ckpt-in/checkpoint.tar.zst"
+          rm -rf "${{ github.workspace }}/.ckpt-in"
+        fi
+        NOW_TS=$(date +%s)
+        ELAPSED_MIN=$(( (NOW_TS - ${{ steps.preflight.outputs.start_ts }}) / 60 ))
+        RESTORE_MIN=$(( (NOW_TS - RESTORE_START) / 60 ))
+        RESERVE_MIN=$(( RESTORE_MIN * 2 + 25 ))
+        if [ "$RESERVE_MIN" -lt 25 ]; then RESERVE_MIN=25; fi
+        if [ "$RESERVE_MIN" -gt 90 ]; then RESERVE_MIN=90; fi
+        COMPILE_BUDGET=$(( 340 - ELAPSED_MIN - RESERVE_MIN ))
+        if [ "$COMPILE_BUDGET" -lt 30 ]; then COMPILE_BUDGET=30; fi
+        echo "compile_budget_min=$COMPILE_BUDGET" >> "$GITHUB_OUTPUT"
+        echo "[quantanium] stage=${{ inputs.stage }} elapsed=${ELAPSED_MIN}m reserve=${RESERVE_MIN}m budget=${COMPILE_BUDGET}m"
+
+        # Pre-build Siso & mtime diagnostics
+        if [ -d "$CKPT_ROOT/src/out/Default" ]; then
+          {
+            echo "stage=${{ inputs.stage }} ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            ls -la --full-time "$CKPT_ROOT/src/out/Default" | grep -E 'siso_fs_state|build\.ninja|args\.gn' || true
+          } > "$CKPT_ROOT/diag/stage-diag.txt"
+        fi
+
+    - name: Run Quantanium Engine build stage
+      id: build
+      continue-on-error: true
+      shell: bash
+      env:
+        ENGINE_BUILD_MODE: ${{ inputs.mode }}
+        QUANTANIUM_TARGET_CPU: ${{ inputs.arch }}
+        QUANTANIUM_KIND: ${{ inputs.kind }}
+        QUANTANIUM_CHECKPOINT_BUDGET_MIN: ${{ steps.budget.outputs.compile_budget_min }}
+        QUANTANIUM_CHROMIUM_ROOT: ${{ github.workspace }}/engine/chromium
+      run: |
+        set -euo pipefail
+        bash engine/build.sh
+
+    - name: Evaluate stage outcome
+      id: state
+      shell: bash
+      run: |
+        set -euo pipefail
+        CKPT_ROOT="${{ github.workspace }}/engine/chromium"
+        if [ -f "$CKPT_ROOT/release/finished.mark" ]; then
+          echo "finished=true" >> "$GITHUB_OUTPUT"
+          echo "fatal=false" >> "$GITHUB_OUTPUT"
+        elif [ "${{ steps.build.outcome }}" = "success" ]; then
+          echo "finished=false" >> "$GITHUB_OUTPUT"
+          echo "fatal=false" >> "$GITHUB_OUTPUT"
+        else
+          echo "finished=false" >> "$GITHUB_OUTPUT"
+          echo "fatal=true" >> "$GITHUB_OUTPUT"
+          mkdir -p "${{ github.workspace }}/.build-error"
+          echo "stage=${{ inputs.stage }} mode=${{ inputs.mode }} arch=${{ inputs.arch }}" > "${{ github.workspace }}/.build-error/FAILED.txt"
+          cp "$CKPT_ROOT/diag/"* "${{ github.workspace }}/.build-error/" 2>/dev/null || true
+        fi
+
+    - name: Pack checkpoint for next stage
+      if: steps.state.outputs.finished != 'true' && steps.state.outputs.fatal != 'true'
+      shell: bash
+      env:
+        QUANTANIUM_CHECKPOINT_KEY: ${{ env.QUANTANIUM_CHECKPOINT_KEY }}
+      run: |
+        set -euo pipefail
+        mkdir -p "${{ github.workspace }}/.ckpt-out"
+        bash .github/scripts/pack-checkpoint.sh pack \
+          "${{ github.workspace }}/engine/chromium" \
+          "${{ github.workspace }}/.ckpt-out/checkpoint.tar.zst"
+
+    - name: Upload checkpoint artifact
+      id: upload_ckpt
+      if: steps.state.outputs.finished != 'true' && steps.state.outputs.fatal != 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.slot.outputs.next_name }}
+        path: ${{ github.workspace }}/.ckpt-out/checkpoint.tar.zst
+        retention-days: 3
+        compression-level: 0
+        if-no-files-found: error
+
+    - name: Retire older checkpoint slot after verified upload
+      if: steps.upload_ckpt.outcome == 'success' && steps.slot.outputs.restore_name != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CHECKPOINT_BASE_NAME: quantanium-ckpt-${{ inputs.mode }}-${{ inputs.arch }}-${{ inputs.kind }}
+      run: |
+        set -euo pipefail
+        bash .github/scripts/checkpoint-slot.sh retire "${{ steps.slot.outputs.restore_name }}"
+
+    - name: Upload deterministic build-error marker on failure
+      if: steps.state.outputs.fatal == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: build-error-${{ inputs.mode }}-${{ inputs.arch }}-${{ inputs.kind }}
+        path: ${{ github.workspace }}/.build-error/
+        retention-days: 14
+
+    - name: Upload signed Quantanium Engine output & symbols
+      if: steps.state.outputs.finished == 'true'
+      uses: actions/upload-artifact@v4
+      with:
+        name: quantanium-engine-${{ inputs.mode }}-${{ inputs.arch }}-${{ inputs.kind }}
+        path: ${{ github.workspace }}/engine/chromium/release/
+        retention-days: 90
+        if-no-files-found: error
+
+    - name: Print stage diagnostics
+      if: always()
+      shell: bash
+      run: |
+        CKPT_ROOT="${{ github.workspace }}/engine/chromium"
+        if [ -f "$CKPT_ROOT/diag/stage-diag.txt" ]; then
+          echo "=== stage-diag.txt ==="
+          cat "$CKPT_ROOT/diag/stage-diag.txt"
+        fi
+        if [ -f "$CKPT_ROOT/diag/badging.txt" ]; then
+          echo "=== badging.txt ==="
+          cat "$CKPT_ROOT/diag/badging.txt"
+        fi
+        if [ -f "$CKPT_ROOT/diag/siso_output_tail.txt" ]; then
+          echo "=== siso_output (tail) ==="
+          cat "$CKPT_ROOT/diag/siso_output_tail.txt"
+        fi
+        if [ "${{ steps.state.outputs.fatal }}" = "true" ]; then
+          exit 1
+        fi
