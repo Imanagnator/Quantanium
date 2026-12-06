@@ -1,19 +1,13 @@
 # Quantanium Roadmap
 
-- **Phase 1 — Foundation, Docs, CI/CD & Memory Vault (COMPLETED - v1.0.0)**
-  - Project identity, custom adaptive icon, M3 dark theme, bundled typography.
-  - Full GitHub repo scaffolding, GPLv3 + NOTICE, contributor/security docs, keystore guide.
-  - App GitHub Actions workflows for Debug + signed Release APKs + Unit/Lint checks.
+- **Phase 1 — Clean Slate & Chromium Engine Core (COMPLETED)**
+  - Deleted misleading showcase app UI and dummy Gradle APK CI (`build.yml`, `checks.yml`).
+  - Wired real Chromium `TabsBridge`, `NavigationBridge`, `ExtensionsImpl`, and `extensions_bridge.cc` (zero stubs).
+  - Implemented Opera Mobile-style Material 3 bottom dock, Speed Dial/Quick Address dialog, Tab Switcher, and Desktop Extensions drawer inside `engine/ui/` + `0008-Attach-Quantanium-UI-lifecycle.patch`.
 
-- **Phase 2 — Chromium Engine, Desktop Extensions & Auto-Upgrade CI (COMPLETED)**
-  - Pinned Chromium Android Stable `159.0.8154.58` with verified 7-patch stack (`engine/patches/`).
-  - Full desktop Chrome extensions on Android phones (`is_desktop_android = true`, store installs, unpacked ZIP/folder loading, phone toolbar/popups, foreground worker priority, phone DevTools).
-  - Decoupled Java API (`engine/api/`) + C++/JNI Bridge (`engine/bridge/`).
-  - 24-stage Siso checkpointed CI (`chromium-build.yml`), auto-resume, daily upstream auto-upgrade PR watch (`chromium-upstream-watch.yml`), and provenance release publisher (`chromium-publish.yml`).
+- **Phase 2 — Compile & Test First Real Chromium Browser APK on GitHub Actions (NEXT)**
+  - Run **Actions → Chromium Engine Build** (`mode=debug` immediately without secrets, or `mode=release` after setting `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`).
+  - Test compiled Chromium APK on device: Chrome Web Store / Opera Add-ons / Edge Add-ons install, `.zip` unpacked extension load, extension popups, DevTools, and bottom Opera dock UI.
 
-- **Phase 3 — Opera Mobile-Style Material Design 3 Browser UI (NEXT)**
-  - Implement `UiProvider` inside a dedicated UI module plugged into `quantanium_ui_java` on top of `engine/api/`.
-  - Bottom action bar (Back/Forward, AI/Quick Menu, Tab Switcher pill with live count, Speed Dial home, Bottom Omnibox), visual grid Tab Switcher, Extension Drawer & Extension Popup sheets, Downloads, Bookmarks, History, and Quantanium Settings.
-
-- **Phase 4 — First Full Chromium Engine Build & Release**
-  - Configure permanent upload keystore secrets (`UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`), optionally enable `AUTO_UPGRADE_BUILD=true`, trigger **Chromium Engine Build**, and publish the first signed ARM64 APK release.
+- **Phase 3 — Deeper Opera UI Polish Inside Chromium (FUTURE)**
+  - Optionally hide/collapse Chromium top toolbar into full bottom-only Opera layout, add visual thumbnail cards to Tab Switcher, and add in-page find & download sheet directly in `engine/ui/`.
