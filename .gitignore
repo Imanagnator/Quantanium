@@ -30,3 +30,5 @@ my-upload-key.jks
 /.ckpt-out/
 engine/chromium/
 engine/.keys/
+__pycache__/
+*.pyc
