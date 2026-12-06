@@ -1,0 +1,10 @@
+Quantanium
+Copyright (C) 2026 Tamal Mitra
+
+This project is licensed under the GNU General Public License v3.0 (GPL-3.0).
+See the LICENSE file in the repository root for full terms.
+
+Architecture and CI engineering patterns in Quantanium's documentation were
+studied from open-source Chromium browser tooling, including
+aerium-browser-core (GPL-3.0) and the Chromium open-source project (BSD).
+All Quantanium branding, names, and launcher artwork belong to Tamal Mitra.

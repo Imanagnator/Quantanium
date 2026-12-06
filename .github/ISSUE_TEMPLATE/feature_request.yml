@@ -1,0 +1,19 @@
+name: Feature Request
+description: Suggest a new capability or improvement for Quantanium
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Goal
+      description: What would you like Quantanium to solve or support?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Behavior
+      description: Describe how the feature should work.
+    validations:
+      required: true

@@ -1,0 +1,6 @@
+{
+  "name": "Quantanium",
+  "description": "Privacy-first Android browser foundation and automated CI/CD workspace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
