@@ -2,6 +2,9 @@
   "project": "Quantanium",
   "maintainer": "Tamal Mitra",
   "applicationId": "com.aistudio.quantanium.qxtrmv",
+  "enginePackageRelease": "com.quantanium.browser",
+  "enginePackageDebug": "com.quantanium.browser.debug",
+  "chromiumPin": "159.0.8154.58",
   "versionName": "1.0.0",
   "versionCode": 1,
   "lockedFeatures": [
@@ -16,6 +19,19 @@
     "ci_unit_test_and_lint_workflow",
     "persistent_upload_keystore_signing_policy",
     "aerium_core_engineering_analysis_docs",
-    "beginner_keystore_setup_docs"
+    "beginner_keystore_setup_docs",
+    "chromium_engine_159_0_8154_58_pin",
+    "chromium_engine_release_and_debug_gn_configs",
+    "quantanium_api_and_jni_bridge_layer",
+    "quantanium_zero_telemetry_defaults",
+    "desktop_chrome_extensions_cws_opera_edge_on_android",
+    "unpacked_extension_storage_loader",
+    "phone_extension_toolbar_popups_and_foreground_priority",
+    "phone_devtools_remote_and_local",
+    "gitiles_fast_patch_compatibility_checker",
+    "chromium_google_telemetry_source_scanner",
+    "chromium_24_stage_dual_slot_posix_checkpoint_ci",
+    "chromium_auto_resume_and_slsa_provenance_publish",
+    "chromium_daily_upstream_watch_and_upgrade_pr"
   ]
 }
