@@ -13,4 +13,12 @@ public interface NavigationApi {
   void reload();
 
   void stop();
+
+  boolean canGoBack();
+
+  boolean canGoForward();
+
+  String currentUrl();
+
+  String currentTitle();
 }

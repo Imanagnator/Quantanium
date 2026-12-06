@@ -1,0 +1,38 @@
+From 0cb5ff63762d0c372374e3f847c7678c678acf57 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Sun, 6 Dec 2026 14:39:17 +0000
+Subject: [PATCH] Attach Quantanium UI lifecycle
+
+---
+ .../src/org/chromium/chrome/browser/ChromeApplicationImpl.java  | 2 ++
+ .../src/org/chromium/chrome/browser/ChromeTabbedActivity.java   | 1 +
+ 2 files changed, 3 insertions(+)
+
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeApplicationImpl.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeApplicationImpl.java
+index 1ee4c2d..c75374f 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeApplicationImpl.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeApplicationImpl.java
+@@ -96,6 +96,8 @@ public class ChromeApplicationImpl extends SplitCompatApplication.Impl {
+         }
+ 
+         BrowserExitReasonTracker.onBrowserProcessCreated();
++        com.quantanium.browser.bridge.Quantanium.registerUi(
++                new com.quantanium.browser.ui.QuantaniumUiProvider());
+     }
+ 
+     @Override
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+index 44e33fe..652a91d 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+@@ -1891,6 +1891,7 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+         mMainIntentMetrics.logLaunchBehavior();
+ 
+         super.onStartWithNative();
++        com.quantanium.browser.bridge.Quantanium.notifyActivityStarted(this);
+ 
+         if (ChromeFeatureList.isEnabled(ChromeFeatureList.GLIC_BACKGROUND_ACTUATION)) {
+             TabModelSelector tabModelSelector = getTabModelSelector();
+-- 
+2.39.5
+

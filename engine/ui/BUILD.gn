@@ -1,0 +1,21 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+
+import("//build/config/android/rules.gni")
+
+android_library("ui_java") {
+  sources = [
+    "java/src/com/quantanium/browser/ui/ExtensionFilePickerFragment.java",
+    "java/src/com/quantanium/browser/ui/ExtensionsSheetDialog.java",
+    "java/src/com/quantanium/browser/ui/QuantaniumUiProvider.java",
+    "java/src/com/quantanium/browser/ui/QuickJumpDialog.java",
+    "java/src/com/quantanium/browser/ui/TabSwitcherDialog.java",
+  ]
+  deps = [
+    "//quantanium/api:api_java",
+    "//third_party/androidx:androidx_annotation_annotation_java",
+    "//third_party/androidx:androidx_appcompat_appcompat_java",
+    "//third_party/androidx:androidx_core_core_java",
+    "//third_party/androidx:androidx_fragment_fragment_java",
+  ]
+}

@@ -178,6 +178,7 @@ else
     python3 "$SCRIPT_DIR/refresh.py" copy --label api "$SCRIPT_DIR/api" "$SRC_DIR/quantanium/api"
     python3 "$SCRIPT_DIR/refresh.py" copy --label bridge "$SCRIPT_DIR/bridge" "$SRC_DIR/quantanium/bridge"
     python3 "$SCRIPT_DIR/refresh.py" copy --label defaults "$SCRIPT_DIR/defaults" "$SRC_DIR/quantanium/defaults"
+    python3 "$SCRIPT_DIR/refresh.py" copy --label ui "$SCRIPT_DIR/ui" "$SRC_DIR/quantanium/ui"
     if [ -d "$CACHE_DIR" ]; then
         python3 "$SCRIPT_DIR/refresh.py" refresh \
             --src "$SRC_DIR" --cache "$CACHE_DIR" "$SCRIPT_DIR/patches"

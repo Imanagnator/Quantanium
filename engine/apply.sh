@@ -4,7 +4,7 @@
 
 QUANTANIUM_ENGINE_DIR="$SCRIPT_DIR"
 mkdir -p quantanium
-for part in api bridge defaults; do
+for part in api bridge defaults ui; do
     if [ -d "$QUANTANIUM_ENGINE_DIR/$part" ]; then
         rm -rf "quantanium/$part"
         cp -r "$QUANTANIUM_ENGINE_DIR/$part" "quantanium/$part"

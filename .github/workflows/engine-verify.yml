@@ -1,0 +1,39 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Chromium Engine Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-engine:
+    name: Validate Scripts & Upstream Chromium Patches
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Syntax check shell & python build scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash -n engine/build.sh engine/apply.sh engine/lib.sh \
+            .github/scripts/checkpoint-slot.sh .github/scripts/pack-checkpoint.sh
+          python3 -m py_compile engine/refresh.py \
+            engine/tools/check_patches.py engine/tools/google_scan.py
+
+      - name: Verify all Quantanium patches against pinned Chromium tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          PIN=$(tr -d '[:space:]' < engine/chromium.pin)
+          python3 engine/tools/check_patches.py --version "$PIN" --patches engine/patches

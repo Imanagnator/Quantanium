@@ -3,32 +3,132 @@
 
 package com.quantanium.browser.bridge;
 
+import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
-import com.quantanium.browser.api.ExtensionInfo;
 import com.quantanium.browser.api.ExtensionsApi;
 import com.quantanium.browser.api.NavigationApi;
 import com.quantanium.browser.api.QuantaniumCore;
 import com.quantanium.browser.api.Subscription;
 import com.quantanium.browser.api.TabInfo;
 import com.quantanium.browser.api.TabsApi;
+import org.chromium.base.ActivityState;
+import org.chromium.base.ApplicationStatus;
 import org.chromium.base.ContextUtils;
+import org.chromium.base.task.PostTask;
+import org.chromium.base.task.TaskTraits;
+import org.chromium.chrome.browser.app.ChromeActivity;
 import org.chromium.chrome.browser.document.ChromeLauncherActivity;
 import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab.TabLaunchType;
+import org.chromium.chrome.browser.tab.TabSelectionType;
 import org.chromium.chrome.browser.tabmodel.TabClosureParams;
-import org.chromium.chrome.browser.tabmodel.TabList;
 import org.chromium.chrome.browser.tabmodel.TabModel;
+import org.chromium.chrome.browser.tabmodel.TabModelObserver;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
-import org.chromium.chrome.browser.tabmodel.TabModelSelectorSupplier;
+import org.chromium.chrome.browser.tabmodel.TabModelUtils;
 import org.chromium.content_public.browser.LoadUrlParams;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 final class CoreImpl implements QuantaniumCore {
-  private final TabsApi mTabs = new TabsBridge();
-  private final NavigationApi mNavigation = new NavigationBridge();
+  private final TabsBridge mTabs = new TabsBridge();
+  private final NavigationBridge mNavigation = new NavigationBridge();
   private final ExtensionsApi mExtensions = new ExtensionsImpl();
+  private volatile WeakReference<ChromeActivity> mActiveActivity = new WeakReference<>(null);
+  private final CopyOnWriteArrayList<Runnable> mActivityAttachedCallbacks =
+      new CopyOnWriteArrayList<>();
+
+  CoreImpl() {
+    ApplicationStatus.registerStateListenerForAllActivities(
+        (activity, newState) -> {
+          if (!(activity instanceof ChromeActivity chrome)) {
+            return;
+          }
+          if (newState == ActivityState.RESUMED || newState == ActivityState.STARTED) {
+            setActiveActivity(chrome);
+          } else if (newState == ActivityState.DESTROYED) {
+            ChromeActivity current = mActiveActivity.get();
+            if (current == chrome) {
+              mActiveActivity = new WeakReference<>(null);
+            }
+          }
+        });
+  }
+
+  void setActiveActivity(ChromeActivity activity) {
+    if (activity == null) {
+      return;
+    }
+    mActiveActivity = new WeakReference<>(activity);
+    for (Runnable cb : mActivityAttachedCallbacks) {
+      cb.run();
+    }
+  }
+
+  private ChromeActivity resolveChromeActivity() {
+    ChromeActivity current = mActiveActivity.get();
+    if (current != null && !current.isDestroyed()) {
+      return current;
+    }
+    Activity focused = ApplicationStatus.getLastTrackedFocusedActivity();
+    if (focused instanceof ChromeActivity chrome && !chrome.isDestroyed()) {
+      mActiveActivity = new WeakReference<>(chrome);
+      return chrome;
+    }
+    for (Activity a : ApplicationStatus.getRunningActivities()) {
+      if (a instanceof ChromeActivity chrome && !chrome.isDestroyed()) {
+        mActiveActivity = new WeakReference<>(chrome);
+        return chrome;
+      }
+    }
+    return null;
+  }
+
+  private TabModelSelector resolveSelector() {
+    ChromeActivity activity = resolveChromeActivity();
+    if (activity == null) {
+      return null;
+    }
+    try {
+      return activity.getTabModelSelectorSupplier().get();
+    } catch (Throwable ignored) {
+      return null;
+    }
+  }
+
+  private Tab resolveActiveTab() {
+    TabModelSelector selector = resolveSelector();
+    if (selector != null) {
+      Tab t = selector.getCurrentTab();
+      if (t != null) {
+        return t;
+      }
+    }
+    ChromeActivity activity = resolveChromeActivity();
+    return activity == null ? null : activity.getActivityTab();
+  }
+
+  private static String normalizeUrlOrSearch(String input) {
+    String trimmed = input == null ? "" : input.trim();
+    if (trimmed.isEmpty()) {
+      return "chrome://newtab";
+    }
+    if (trimmed.contains("://")
+        || trimmed.startsWith("chrome:")
+        || trimmed.startsWith("about:")
+        || trimmed.startsWith("data:")
+        || trimmed.startsWith("javascript:")) {
+      return trimmed;
+    }
+    if (!trimmed.contains(" ") && trimmed.contains(".")) {
+      return "https://" + trimmed;
+    }
+    return "https://duckduckgo.com/?q=" + Uri.encode(trimmed);
+  }
 
   @Override
   public TabsApi tabs() {
@@ -45,53 +145,256 @@ final class CoreImpl implements QuantaniumCore {
     return mExtensions;
   }
 
-  private static final class TabsBridge implements TabsApi {
+  private final class TabsBridge implements TabsApi {
     @Override
     public List<TabInfo> list(boolean incognito) {
-      return Collections.emptyList();
+      TabModelSelector selector = resolveSelector();
+      if (selector == null) {
+        return Collections.emptyList();
+      }
+      TabModel model = selector.getModel(incognito);
+      if (model == null) {
+        return Collections.emptyList();
+      }
+      Tab activeTab = selector.getCurrentTab();
+      int activeId = activeTab == null ? Tab.INVALID_TAB_ID : activeTab.getId();
+      int count = model.getCount();
+      List<TabInfo> items = new ArrayList<>(count);
+      for (int i = 0; i < count; i++) {
+        Tab tab = model.getTabAt(i);
+        if (tab == null) {
+          continue;
+        }
+        String url = tab.getUrl() != null ? tab.getUrl().getSpec() : "";
+        String title = tab.getTitle() != null ? tab.getTitle() : "";
+        items.add(
+            new TabInfo(
+                tab.getId(),
+                url,
+                title,
+                tab.isIncognitoBranded(),
+                tab.getId() == activeId));
+      }
+      return items;
     }
 
     @Override
     public void openNew(String url, boolean incognito) {
-      Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-      intent.setClassName(
-          ContextUtils.getApplicationContext(), ChromeLauncherActivity.class.getName());
-      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-      ContextUtils.getApplicationContext().startActivity(intent);
+      String target = normalizeUrlOrSearch(url);
+      PostTask.runOrPostTask(
+          TaskTraits.UI_DEFAULT,
+          () -> {
+            TabModelSelector selector = resolveSelector();
+            if (selector != null) {
+              selector.selectModel(incognito);
+              selector.openNewTab(
+                  new LoadUrlParams(target),
+                  TabLaunchType.FROM_CHROME_UI,
+                  selector.getCurrentTab(),
+                  incognito);
+              return;
+            }
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(target));
+            intent.setClassName(
+                ContextUtils.getApplicationContext(), ChromeLauncherActivity.class.getName());
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ContextUtils.getApplicationContext().startActivity(intent);
+          });
     }
 
     @Override
     public void activate(int tabId) {
-      // Handled when TabModelSelector binding is attached from active ChromeActivity.
+      PostTask.runOrPostTask(
+          TaskTraits.UI_DEFAULT,
+          () -> {
+            TabModelSelector selector = resolveSelector();
+            if (selector == null) {
+              return;
+            }
+            Tab tab = selector.getTabById(tabId);
+            if (tab == null) {
+              return;
+            }
+            selector.selectModel(tab.isIncognitoBranded());
+            TabModelUtils.selectTabById(selector, tabId, TabSelectionType.FROM_USER);
+          });
     }
 
     @Override
     public void close(int tabId) {
-      // Handled when TabModelSelector binding is attached from active ChromeActivity.
+      PostTask.runOrPostTask(
+          TaskTraits.UI_DEFAULT,
+          () -> {
+            TabModelSelector selector = resolveSelector();
+            if (selector == null) {
+              return;
+            }
+            Tab tab = selector.getTabById(tabId);
+            if (tab == null) {
+              return;
+            }
+            TabModel model = selector.getModel(tab.isIncognitoBranded());
+            if (model != null) {
+              model.getTabRemover().closeTabs(TabClosureParams.closeTab(tab).build(), false);
+            }
+          });
     }
 
     @Override
     public Subscription observe(Runnable onChange) {
-      return () -> {};
+      Runnable notifyUi = () -> PostTask.postTask(TaskTraits.UI_DEFAULT, onChange);
+      TabModelObserver observer =
+          new TabModelObserver() {
+            @Override
+            public void didAddTab(
+                Tab tab, int type, int creationState, boolean markedForSelection) {
+              notifyUi.run();
+            }
+
+            @Override
+            public void didSelectTab(Tab tab, int type, int lastId) {
+              notifyUi.run();
+            }
+
+            @Override
+            public void tabRemoved(Tab tab) {
+              notifyUi.run();
+            }
+
+            @Override
+            public void onFinishingTabClosure(Tab tab, int closingSource) {
+              notifyUi.run();
+            }
+
+            @Override
+            public void tabClosureUndone(Tab tab) {
+              notifyUi.run();
+            }
+
+            @Override
+            public void restoreCompleted() {
+              notifyUi.run();
+            }
+          };
+
+      final List<TabModel> attachedModels = new ArrayList<>();
+      Runnable attachIfNeeded =
+          () -> {
+            TabModelSelector selector = resolveSelector();
+            if (selector == null) {
+              return;
+            }
+            for (TabModel m : selector.getModels()) {
+              if (!attachedModels.contains(m)) {
+                m.addObserver(observer);
+                attachedModels.add(m);
+              }
+            }
+          };
+
+      mActivityAttachedCallbacks.add(attachIfNeeded);
+      PostTask.runOrPostTask(TaskTraits.UI_DEFAULT, attachIfNeeded);
+
+      return () -> {
+        mActivityAttachedCallbacks.remove(attachIfNeeded);
+        PostTask.runOrPostTask(
+            TaskTraits.UI_DEFAULT,
+            () -> {
+              for (TabModel m : attachedModels) {
+                m.removeObserver(observer);
+              }
+              attachedModels.clear();
+            });
+      };
     }
   }
 
-  private static final class NavigationBridge implements NavigationApi {
+  private final class NavigationBridge implements NavigationApi {
     @Override
     public void loadUrl(String url) {
-      // Dispatches URL load to active tab.
+      String target = normalizeUrlOrSearch(url);
+      PostTask.runOrPostTask(
+          TaskTraits.UI_DEFAULT,
+          () -> {
+            Tab tab = resolveActiveTab();
+            if (tab != null) {
+              tab.loadUrl(new LoadUrlParams(target));
+            } else {
+              mTabs.openNew(target, false);
+            }
+          });
     }
 
     @Override
-    public void back() {}
+    public void back() {
+      PostTask.runOrPostTask(
+          TaskTraits.UI_DEFAULT,
+          () -> {
+            Tab tab = resolveActiveTab();
+            if (tab != null && tab.canGoBack()) {
+              tab.goBack();
+            }
+          });
+    }
 
     @Override
-    public void forward() {}
+    public void forward() {
+      PostTask.runOrPostTask(
+          TaskTraits.UI_DEFAULT,
+          () -> {
+            Tab tab = resolveActiveTab();
+            if (tab != null && tab.canGoForward()) {
+              tab.goForward();
+            }
+          });
+    }
 
     @Override
-    public void reload() {}
+    public void reload() {
+      PostTask.runOrPostTask(
+          TaskTraits.UI_DEFAULT,
+          () -> {
+            Tab tab = resolveActiveTab();
+            if (tab != null) {
+              tab.reload();
+            }
+          });
+    }
 
     @Override
-    public void stop() {}
+    public void stop() {
+      PostTask.runOrPostTask(
+          TaskTraits.UI_DEFAULT,
+          () -> {
+            Tab tab = resolveActiveTab();
+            if (tab != null) {
+              tab.stopLoading();
+            }
+          });
+    }
+
+    @Override
+    public boolean canGoBack() {
+      Tab tab = resolveActiveTab();
+      return tab != null && tab.canGoBack();
+    }
+
+    @Override
+    public boolean canGoForward() {
+      Tab tab = resolveActiveTab();
+      return tab != null && tab.canGoForward();
+    }
+
+    @Override
+    public String currentUrl() {
+      Tab tab = resolveActiveTab();
+      return (tab != null && tab.getUrl() != null) ? tab.getUrl().getSpec() : "";
+    }
+
+    @Override
+    public String currentTitle() {
+      Tab tab = resolveActiveTab();
+      return (tab != null && tab.getTitle() != null) ? tab.getTitle() : "";
+    }
   }
 }

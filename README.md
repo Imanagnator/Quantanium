@@ -1,23 +1,20 @@
 # Quantanium
 
-[![Build APKs](https://github.com/Imanagnator/Quantanium/actions/workflows/build.yml/badge.svg)](https://github.com/Imanagnator/Quantanium/actions/workflows/build.yml)
-[![CI Checks](https://github.com/Imanagnator/Quantanium/actions/workflows/checks.yml/badge.svg)](https://github.com/Imanagnator/Quantanium/actions/workflows/checks.yml)
+[![Chromium Engine Verification](https://github.com/Imanagnator/Quantanium/actions/workflows/engine-verify.yml/badge.svg)](https://github.com/Imanagnator/Quantanium/actions/workflows/engine-verify.yml)
 [![Chromium Upstream Watch](https://github.com/Imanagnator/Quantanium/actions/workflows/chromium-upstream-watch.yml/badge.svg)](https://github.com/Imanagnator/Quantanium/actions/workflows/chromium-upstream-watch.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
-**Quantanium** is a privacy-first Android browser and engineering project maintained by **Tamal Mitra**. It combines:
-1. A decoupled **Chromium Engine (`engine/`)** with full desktop Chrome extension support on Android phones, phone DevTools, strict Google/telemetry stripping, and a clean Java/JNI **API + Bridge** layer ready for an Opera Mobile-style Material Design 3 UI.
-2. A **Jetpack Compose Material 3 companion & UI workspace (`app/`)** with automated Debug/Release signing, semantic versioning, and build checks.
+**Quantanium** is a privacy-first Chromium-for-Android browser maintained by **Tamal Mitra**, built with full desktop Chrome extension support on phones and an Opera Mobile-style Material Design 3 bottom dock UI (`engine/`).
 
 ---
 
 ## Key Capabilities
 
-- **Full Desktop Chrome Extensions on Phones**: Enables `is_desktop_android = true`, installs CRX extensions from the Chrome Web Store / Opera Add-ons / Microsoft Edge Add-ons, loads unpacked `.zip` / directories from phone storage, shows extension toolbar/popups on narrow phone screens, and keeps extension background workers alive on Android.
-- **24-Stage Checkpointed Chromium CI (`chromium-build.yml`)**: Compiles Chromium inside GitHub Actions using alternating two-slot POSIX-mtime-preserving `zstd` checkpoints (`checkpoint-slot.sh`, `pack-checkpoint.sh`), dynamic reserve budgeting, a background disk/RAM watchdog, graceful Siso `SIGINT` flush handling, and optional `QUANTANIUM_CHECKPOINT_KEY` AES-256-CTR encryption.
-- **Auto-Upgrade From Upstream Chromium (`chromium-upstream-watch.yml`)**: Checks Chromium Android Stable daily via `chromiumdash.appspot.com`, tests all Quantanium patches against the new upstream tag in ~5 seconds using Gitiles (`engine/tools/check_patches.py`), and automatically opens an upgrade Pull Request updating `engine/chromium.pin` (and optionally triggers a fresh build if repository variable `AUTO_UPGRADE_BUILD=true`).
-- **Auto-Resume & Provenance Publishing**: Automatically recovers from runner timeouts (`chromium-auto-resume.yml`) while halting on deterministic compile errors, and publishes verified Draft Releases with SLSA build provenance (`chromium-publish.yml`).
-- **Persistent Keystore Signing**: Uses a single permanent upload key via GitHub Actions Secrets (`UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`) across both the Android shell (`app/`) and Release Chromium Engine (`engine/`) builds.
+- **Full Desktop Chrome Extensions on Phones**: Enables `is_desktop_android = true`, installs CRX extensions from the Chrome Web Store / Opera Add-ons / Microsoft Edge Add-ons, loads `.crx` and unpacked `.zip` / device storage extensions via zero-permission SAF picker, shows extension toolbar/popups on narrow phone screens, keeps extension workers alive, and enables DevTools on phones.
+- **Opera Mobile-Style Material 3 UI (`engine/ui/`)**: Compiled directly inside Chromium (`quantanium_ui_java = "//quantanium/ui:ui_java"`), providing a floating bottom navigation dock (`Back`, `Forward`, `Search / Speed Dial`, live `Tabs` counter & switcher sheet, and `Desktop Extensions` drawer) wired to real Chromium `TabModelSelector`, `Tab`, `ToolbarManager`, and JNI extension APIs.
+- **24-Stage Checkpointed Chromium CI (`chromium-build.yml`)**: Compiles real Chromium Android (`chrome_public_apk` / `chrome_public_bundle`) on GitHub Actions using alternating two-slot POSIX-mtime-preserving `zstd` checkpoints (`checkpoint-slot.sh`, `pack-checkpoint.sh`), dynamic reserve budgeting, a background disk/RAM watchdog, graceful Siso `SIGINT` flush handling, and optional `QUANTANIUM_CHECKPOINT_KEY` AES-256-CTR encryption.
+- **Auto-Upgrade From Upstream Chromium (`chromium-upstream-watch.yml`)**: Checks Chromium Android Stable daily via `chromiumdash.appspot.com`, tests all 8 Quantanium patches against the new upstream tag in seconds using Gitiles (`engine/tools/check_patches.py`), and automatically opens an upgrade Pull Request updating `engine/chromium.pin` (and optionally triggers a fresh build if repository variable `AUTO_UPGRADE_BUILD=true`).
+- **Auto-Resume & Provenance Publishing**: Automatically recovers from transient runner timeouts (`chromium-auto-resume.yml`) while halting on deterministic compile errors, and publishes verified Draft Releases with SLSA build provenance (`chromium-publish.yml`).
 
 ---
 
@@ -25,14 +22,14 @@
 
 ```text
 Quantanium/
-├── app/                         # Android Kotlin + Jetpack Compose Material 3 shell
 ├── engine/
 │   ├── api/                     # UI-facing interfaces (QuantaniumCore, Tabs, Extensions, Nav)
-│   ├── bridge/                  # Java + JNI bridge wired into Chromium C++ extensions stack
+│   ├── bridge/                  # Real Java + JNI bridge wired into Chromium Tabs & Extensions
+│   ├── ui/                      # Opera Mobile-style Material 3 bottom dock, Speed Dial, Tabs, Extensions sheets
 │   ├── defaults/                # Feature & pref overrides (privacy defaults, phone DevTools)
-│   ├── patches/                 # 7 verified Chromium 159.0.8154.58 patches
-│   ├── tools/                   # check_patches.py (Gitiles) & google_scan.py telemetry auditor
-│   ├── args.gn / args.debug.gn  # GN configs (Release package & Debug package)
+│   ├── patches/                 # 8 verified Chromium 159.0.8154.58 patches
+│   ├── tools/                   # check_patches.py (Gitiles + retry) & google_scan.py telemetry auditor
+│   ├── args.gn / args.debug.gn  # GN configs (com.quantanium.browser & .debug)
 │   ├── chromium.pin             # Pinned Chromium Android Stable version tag
 │   ├── build.sh                 # Checkpointed Chromium checkout, patch, siso, & sign script
 │   └── refresh.py / apply.sh    # Pristine upstream snapshots & safe incremental refresh
@@ -42,19 +39,21 @@ Quantanium/
 └── .github/
     ├── actions/chromium-stage/  # Reusable 24-stage composite Chromium build step
     ├── scripts/                 # checkpoint-slot.sh & pack-checkpoint.sh
-    └── workflows/               # App + Chromium Engine CI, auto-resume, upstream watch, publish
+    └── workflows/               # Chromium Engine build, verify, auto-resume, upstream watch, publish
 ```
 
 ---
 
-## First-Time Setup (For Maintainers)
+## How to Build the Real Browser APK
 
-1. **Signing Secrets (Required for Release APKs):** Follow **[docs/KEYSTORE_SETUP.md](docs/KEYSTORE_SETUP.md)** to generate **one permanent upload keystore** and add `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in GitHub **Settings → Secrets and variables → Actions**.
-2. **Optional Engine Variables/Secrets:**
-   - Secret `DEBUG_KEYSTORE_BASE64`: share one consistent debug signing key across GitHub & local machines.
-   - Secret `QUANTANIUM_CHECKPOINT_KEY`: passphrase to AES-256 encrypt intermediate Chromium build checkpoints.
-   - Variable `AUTO_UPGRADE_BUILD=true`: automatically start a Release ARM64 Chromium build whenever daily upstream watch finds a clean new Chromium Stable release.
-3. **Run Chromium Engine Build:** Open the **Actions** tab → **Chromium Engine Build** → **Run workflow** (choose `release` or `debug`, `arm64` or `x64`, `apk` or `bundle`).
+Compiling full Chromium takes multiple hours across GitHub Actions stages (not seconds like a template Gradle app):
+
+1. **For a Debug Browser APK (works immediately, zero secrets needed):**
+   - Open GitHub **Actions** → **Chromium Engine Build** → **Run workflow**.
+   - Select `mode = debug`, `arch = arm64`, `kind = apk`, and click **Run workflow**.
+2. **For a Signed Release Browser APK:**
+   - First add `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in **Settings → Secrets and variables → Actions** (see **[docs/KEYSTORE_SETUP.md](docs/KEYSTORE_SETUP.md)**).
+   - Then run **Chromium Engine Build** with `mode = release`, `arch = arm64`, `kind = apk`.
 
 ---
 

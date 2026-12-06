@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Tamal Mitra
 # SPDX-License-Identifier: GPL-3.0-only
-"""Fast (<5s) Chromium patch compatibility checker against any upstream tag via Gitiles."""
+"""Fast Chromium patch compatibility checker against any upstream tag via Gitiles."""
 
 import argparse
 import base64
@@ -12,9 +12,36 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 DIFF_HEADER = re.compile(r'^diff --git a/(.+?) b/(.+?)$', re.M)
+RETRY_CODES = {429, 500, 502, 503, 504}
+
+
+def fetch_with_retry(url: str, attempts: int = 5) -> bytes:
+    delay = 1.0
+    last_err = None
+    for i in range(attempts):
+        try:
+            req = urllib.request.Request(
+                url,
+                headers={'User-Agent': 'Quantanium-PatchCheck/1.0'},
+            )
+            with urllib.request.urlopen(req, timeout=25) as r:
+                return base64.b64decode(r.read())
+        except urllib.error.HTTPError as e:
+            last_err = e
+            if e.code not in RETRY_CODES or i == attempts - 1:
+                raise
+        except Exception as e:
+            last_err = e
+            if i == attempts - 1:
+                raise
+        time.sleep(delay)
+        delay *= 2.0
+    raise last_err  # unreachable
 
 
 def collect_patches(patch_dir: str):
@@ -53,10 +80,10 @@ def main() -> int:
             url = f'https://chromium.googlesource.com/chromium/src/+/refs/tags/{args.version}/{rel}?format=TEXT'
             dst = os.path.join(work, rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            with urllib.request.urlopen(url, timeout=20) as r:
-                data = base64.b64decode(r.read())
+            data = fetch_with_retry(url)
             with open(dst, 'wb') as f:
                 f.write(data)
+            time.sleep(0.15)
 
         env = dict(os.environ)
         env.update({

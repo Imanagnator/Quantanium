@@ -1,28 +1,4 @@
 <resources>
     <string name="app_name">Quantanium</string>
-    <string name="app_tagline">Privacy-First Chromium Architecture &amp; CI Workspace</string>
-    <string name="author_credit">Tamal Mitra</string>
-    <string name="nav_architecture">Architecture</string>
-    <string name="nav_build_info">Build &amp; Keys</string>
-    <string name="section_aerium_tricks">Core Engineering Insights</string>
-    <string name="section_aerium_subtitle">Distilled from aerium-browser-core</string>
-    <string name="section_workspace_status">Workspace &amp; Release Readiness</string>
-    <string name="label_version">Version</string>
-    <string name="label_application_id">Package ID</string>
-    <string name="label_build_type">Build Variant</string>
-    <string name="label_maintainer">Maintainer</string>
-    <string name="label_license">License</string>
-    <string name="value_license">GNU GPLv3</string>
-    <string name="action_expand">Expand details</string>
-    <string name="action_collapse">Collapse details</string>
-    <string name="cd_app_logo">Quantanium emblem</string>
-    <string name="cd_status_icon">Status indicator</string>
-    <string name="filter_all">All</string>
-    <string name="filter_ci">CI / Builds</string>
-    <string name="filter_engine">Engine</string>
-    <string name="filter_privacy">Privacy</string>
-    <string name="keystore_notice_title">Consistent Release Signing</string>
-    <string name="keystore_notice_body">Release builds expect a single persistent upload keystore via GitHub Secrets (UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD). Debug APKs build automatically with debug.keystore.</string>
-    <string name="memory_notice_title">Continuity &amp; Feature Lock</string>
-    <string name="memory_notice_body">Project specs, architecture decisions, and roadmap milestones are tracked in the GitHub project-memory branch so no capability is ever lost or downgraded.</string>
+    <string name="engine_workspace_notice">Quantanium Browser APK is built directly from Chromium C++/Java source under engine/ via the Chromium Engine Build GitHub Actions workflow (not this Gradle container stub).</string>
 </resources>

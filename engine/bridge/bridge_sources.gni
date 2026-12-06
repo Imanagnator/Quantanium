@@ -1,7 +1,7 @@
 # Copyright (C) 2026 Tamal Mitra
 # SPDX-License-Identifier: GPL-3.0-only
 
-quantanium_ui_java = ""
+quantanium_ui_java = "//quantanium/ui:ui_java"
 
 quantanium_bridge_java_sources = [
   "//quantanium/bridge/java/src/com/quantanium/browser/bridge/CoreImpl.java",
