@@ -15,3 +15,7 @@
 5. **Secret Hygiene:** NEVER commit `.jks`, `.keystore`, `.env`, PATs, or `public/assets/aistudio/` into any branch.
 6. **Git Push Cooldown:** Wait 20–30 seconds between consecutive `git push` commands.
 7. **No Long Build Polling:** Do not sit in multi-hour wait loops polling Chromium CI runs; trigger cleanly or let maintainer run **Chromium Engine Build** in GitHub Actions.
+
+## Tag-Triggered Versioned Release Convention
+- `vX.Y.Z-debug` (e.g., `v1.0.0-debug`): automatically builds Debug `arm64` Chromium APK (`com.quantanium.browser.debug`), names output `Quantanium-vX.Y.Z-b<VERSION_CODE>-Chromium-<pin>-arm64-debug.apk`, and publishes a GitHub Pre-release on that tag.
+- `vX.Y.Z` (e.g., `v1.0.0`): requires permanent upload keystore secrets (`UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`), builds Release `arm64` Chromium APK (`com.quantanium.browser`), verifies `apksigner`, attests SLSA provenance, and publishes the full GitHub Release.

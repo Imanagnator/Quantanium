@@ -4,9 +4,16 @@
   "enginePackageRelease": "com.quantanium.browser",
   "enginePackageDebug": "com.quantanium.browser.debug",
   "chromiumPin": "159.0.8154.58",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "activeTagConvention": {
+    "debugTag": "vX.Y.Z-debug",
+    "releaseTag": "vX.Y.Z"
+  },
   "lockedFeatures": [
     "chromium_engine_159_0_8154_58_pin",
     "chromium_engine_release_and_debug_gn_configs",
+    "tag_triggered_versioned_apk_build_and_release",
     "quantanium_api_and_real_tabs_nav_jni_bridge",
     "opera_m3_bottom_dock_speed_dial_tab_switcher_extensions_ui",
     "saf_zero_permission_crx_zip_extension_picker",
