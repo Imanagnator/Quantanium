@@ -28,6 +28,7 @@ my-upload-key.jks
 /.aistudio/
 /.ckpt-in/
 /.ckpt-out/
+/build-error/
 engine/chromium/
 engine/.keys/
 __pycache__/

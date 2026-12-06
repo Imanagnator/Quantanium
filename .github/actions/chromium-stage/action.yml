@@ -116,7 +116,7 @@ runs:
       uses: actions/download-artifact@v4
       with:
         name: ${{ steps.slot.outputs.restore_name }}
-        path: ${{ github.workspace }}/.ckpt-in
+        path: ${{ github.workspace }}/engine/chromium/.tmp/ckpt-in
         run-id: ${{ steps.slot.outputs.source_run_id }}
         github-token: ${{ github.token }}
 
@@ -127,7 +127,7 @@ runs:
       uses: actions/download-artifact@v4
       with:
         name: ${{ steps.slot.outputs.fallback_name }}
-        path: ${{ github.workspace }}/.ckpt-in
+        path: ${{ github.workspace }}/engine/chromium/.tmp/ckpt-in
         run-id: ${{ steps.slot.outputs.source_run_id }}
         github-token: ${{ github.token }}
 
@@ -141,10 +141,10 @@ runs:
         CKPT_ROOT="${{ github.workspace }}/engine/chromium"
         mkdir -p "$CKPT_ROOT/diag"
         RESTORE_START=$(date +%s)
-        if [ -f "${{ github.workspace }}/.ckpt-in/checkpoint.tar.zst" ]; then
+        if [ -f "$CKPT_ROOT/.tmp/ckpt-in/checkpoint.tar.zst" ]; then
           echo "[quantanium] unpacking checkpoint archive..."
-          bash .github/scripts/pack-checkpoint.sh unpack "$CKPT_ROOT" "${{ github.workspace }}/.ckpt-in/checkpoint.tar.zst"
-          rm -rf "${{ github.workspace }}/.ckpt-in"
+          bash .github/scripts/pack-checkpoint.sh unpack "$CKPT_ROOT" "$CKPT_ROOT/.tmp/ckpt-in/checkpoint.tar.zst"
+          rm -rf "$CKPT_ROOT/.tmp/ckpt-in"
         fi
         NOW_TS=$(date +%s)
         ELAPSED_MIN=$(( (NOW_TS - ${{ steps.preflight.outputs.start_ts }}) / 60 ))
@@ -196,9 +196,9 @@ runs:
         else
           echo "finished=false" >> "$GITHUB_OUTPUT"
           echo "fatal=true" >> "$GITHUB_OUTPUT"
-          mkdir -p "${{ github.workspace }}/.build-error"
-          echo "stage=${{ inputs.stage }} mode=${{ inputs.mode }} arch=${{ inputs.arch }}" > "${{ github.workspace }}/.build-error/FAILED.txt"
-          cp "$CKPT_ROOT/diag/"* "${{ github.workspace }}/.build-error/" 2>/dev/null || true
+          mkdir -p "${{ github.workspace }}/build-error"
+          echo "stage=${{ inputs.stage }} mode=${{ inputs.mode }} arch=${{ inputs.arch }}" > "${{ github.workspace }}/build-error/FAILED.txt"
+          cp "$CKPT_ROOT/diag/"* "${{ github.workspace }}/build-error/" 2>/dev/null || true
         fi
 
     - name: Pack checkpoint for next stage
@@ -208,10 +208,10 @@ runs:
         QUANTANIUM_CHECKPOINT_KEY: ${{ env.QUANTANIUM_CHECKPOINT_KEY }}
       run: |
         set -euo pipefail
-        mkdir -p "${{ github.workspace }}/.ckpt-out"
+        mkdir -p "${{ github.workspace }}/engine/chromium/.tmp/ckpt-out"
         bash .github/scripts/pack-checkpoint.sh pack \
           "${{ github.workspace }}/engine/chromium" \
-          "${{ github.workspace }}/.ckpt-out/checkpoint.tar.zst"
+          "${{ github.workspace }}/engine/chromium/.tmp/ckpt-out/checkpoint.tar.zst"
 
     - name: Upload checkpoint artifact
       id: upload_ckpt
@@ -219,7 +219,7 @@ runs:
       uses: actions/upload-artifact@v4
       with:
         name: ${{ steps.slot.outputs.next_name }}
-        path: ${{ github.workspace }}/.ckpt-out/checkpoint.tar.zst
+        path: ${{ github.workspace }}/engine/chromium/.tmp/ckpt-out/checkpoint.tar.zst
         retention-days: 3
         compression-level: 0
         if-no-files-found: error
@@ -233,13 +233,14 @@ runs:
       run: |
         set -euo pipefail
         bash .github/scripts/checkpoint-slot.sh retire "${{ steps.slot.outputs.restore_name }}"
+        rm -rf "${{ github.workspace }}/engine/chromium/.tmp/ckpt-out"
 
     - name: Upload deterministic build-error marker on failure
       if: steps.state.outputs.fatal == 'true'
       uses: actions/upload-artifact@v4
       with:
         name: build-error-${{ inputs.mode }}-${{ inputs.arch }}-${{ inputs.kind }}
-        path: ${{ github.workspace }}/.build-error/
+        path: ${{ github.workspace }}/build-error/
         retention-days: 14
 
     - name: Upload signed Quantanium Engine output & symbols

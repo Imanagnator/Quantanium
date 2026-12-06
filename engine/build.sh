@@ -328,6 +328,7 @@ if [ "$QUANTANIUM_KIND" = "apk" ]; then
         echo "[quantanium] FATAL: expected APK missing at $RAW_OUT" >&2
         exit 1
     fi
+    export ANDROID_HOME="${ANDROID_HOME:-$SRC_DIR/third_party/android_sdk/public}"
     AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n1 || true)
     if [ -n "$AAPT2" ]; then
         "$AAPT2" dump badging "$RAW_OUT" | head -n 5 | tee "$DIAG_DIR/badging.txt"
