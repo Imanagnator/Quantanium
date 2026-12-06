@@ -80,19 +80,24 @@ ensure_depot_tools() {
     "$DEPOT_TOOLS_DIR/ensure_bootstrap"
 }
 
-compute_version_code() {
-    # Chromium tag W.X.Y.Z -> combine major/build + run number + ABI into deterministic 32-bit int < 2.1e9
-    local build_part run_part
-    build_part=$(echo "$CHROMIUM_PIN" | awk -F. '{printf "%d", $3}')
-    run_part=$(printf "%04d" "$(( (${GITHUB_RUN_NUMBER:-1}) % 10000 ))")
-    echo "${build_part}${run_part}${ABI_DIGIT}"
+load_quantanium_version() {
+    local vfile="$SCRIPT_DIR/../version.properties"
+    QUANTANIUM_BUILD_CODE=1
+    local prop_name="1.0.0"
+    if [ -f "$vfile" ]; then
+        # shellcheck disable=SC1090
+        source "$vfile"
+        QUANTANIUM_BUILD_CODE="${VERSION_CODE:-1}"
+        prop_name="${VERSION_NAME:-1.0.0}"
+    fi
+    QUANTANIUM_VERSION="${QUANTANIUM_VERSION:-$prop_name}"
 }
+
+load_quantanium_version
 
 write_gn_args() {
     local out_args="$SRC_DIR/out/Default/args.gn"
     local tmp_args="$CHROMIUM_ROOT/.tmp/args.gn.new"
-    local ver_code
-    ver_code=$(compute_version_code)
 
     mkdir -p "$SRC_DIR/out/Default"
     cp "$SCRIPT_DIR/args.gn" "$tmp_args"
@@ -102,12 +107,10 @@ write_gn_args() {
         cat "$SCRIPT_DIR/args.debug.gn" >> "$tmp_args"
     fi
 
-    # Rewrite target_cpu cleanly and append deterministic version code
     sed -i "s/^target_cpu = .*/target_cpu = \"$QUANTANIUM_TARGET_CPU\"/" "$tmp_args"
     {
         echo ""
-        echo "# Generated per-build metadata"
-        echo "android_override_version_code = \"$ver_code\""
+        echo "# Generated per-build metadata (Quantanium v${QUANTANIUM_VERSION} b${QUANTANIUM_BUILD_CODE})"
         echo "android_channel = \"$([ "$ENGINE_BUILD_MODE" = "debug" ] && echo dev || echo stable)\""
     } >> "$tmp_args"
 
@@ -316,7 +319,7 @@ fi
 
 # Build completed! Verify, sign, archive symbols, and stamp finished.mark
 echo "[quantanium] build target $GN_TARGET finished cleanly; packaging outputs..."
-OUT_NAME="Quantanium-Engine-${CHROMIUM_PIN}-${QUANTANIUM_TARGET_CPU}-${ENGINE_BUILD_MODE}.${ARTIFACT_EXT}"
+OUT_NAME="Quantanium-v${QUANTANIUM_VERSION}-b${QUANTANIUM_BUILD_CODE}-Chromium-${CHROMIUM_PIN}-${QUANTANIUM_TARGET_CPU}-${ENGINE_BUILD_MODE}.${ARTIFACT_EXT}"
 OUT_PATH="$RELEASE_DIR/$OUT_NAME"
 
 if [ "$QUANTANIUM_KIND" = "apk" ]; then
@@ -333,6 +336,10 @@ if [ "$QUANTANIUM_KIND" = "apk" ]; then
         sign_apk_release "$RAW_OUT" "$OUT_PATH"
     else
         sign_apk_debug "$RAW_OUT" "$OUT_PATH"
+    fi
+    APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)
+    if [ -n "$APKSIGNER" ]; then
+        "$APKSIGNER" verify --print-certs "$OUT_PATH" | tee "$DIAG_DIR/cert.txt"
     fi
 else
     RAW_OUT="$SRC_DIR/out/Default/apks/ChromePublic.aab"
@@ -356,7 +363,7 @@ fi
 mkdir -p "$RELEASE_DIR/symbols"
 if [ -f "$SRC_DIR/out/Default/apks/ChromePublic.apk.mapping" ]; then
     cp "$SRC_DIR/out/Default/apks/ChromePublic.apk.mapping" \
-       "$RELEASE_DIR/symbols/Quantanium-Engine-${CHROMIUM_PIN}-${QUANTANIUM_TARGET_CPU}-${ENGINE_BUILD_MODE}.mapping"
+       "$RELEASE_DIR/symbols/Quantanium-v${QUANTANIUM_VERSION}-Chromium-${CHROMIUM_PIN}-${QUANTANIUM_TARGET_CPU}-${ENGINE_BUILD_MODE}.mapping"
 fi
 if [ -f "$SRC_DIR/out/Default/lib.unstripped/libchrome.so" ]; then
     zstd -T0 -9 -f "$SRC_DIR/out/Default/lib.unstripped/libchrome.so" \
@@ -364,5 +371,9 @@ if [ -f "$SRC_DIR/out/Default/lib.unstripped/libchrome.so" ]; then
 fi
 
 echo "$CHROMIUM_PIN" > "$RELEASE_DIR/version.txt"
+echo "$QUANTANIUM_VERSION" > "$RELEASE_DIR/quantanium-version.txt"
+if [ -n "${QUANTANIUM_RELEASE_TAG:-}" ]; then
+    echo "$QUANTANIUM_RELEASE_TAG" > "$RELEASE_DIR/release-tag.txt"
+fi
 date -u +%Y-%m-%dT%H:%M:%SZ > "$RELEASE_DIR/finished.mark"
 echo "[quantanium] release packaged at $OUT_PATH"

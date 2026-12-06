@@ -44,16 +44,15 @@ Quantanium/
 
 ---
 
-## How to Build the Real Browser APK
+## How to Build & Release the Real Browser APK
 
-Compiling full Chromium takes multiple hours across GitHub Actions stages (not seconds like a template Gradle app):
+Compiling full Chromium takes multiple hours across GitHub Actions stages (not seconds like a template Gradle app). Every build produces a versioned APK named `Quantanium-v<version>-b<code>-Chromium-<pin>-<arch>-<mode>.apk` plus `SHA256SUMS.txt` and build provenance:
 
-1. **For a Debug Browser APK (works immediately, zero secrets needed):**
-   - Open GitHub **Actions** → **Chromium Engine Build** → **Run workflow**.
-   - Select `mode = debug`, `arch = arm64`, `kind = apk`, and click **Run workflow**.
-2. **For a Signed Release Browser APK:**
-   - First add `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in **Settings → Secrets and variables → Actions** (see **[docs/KEYSTORE_SETUP.md](docs/KEYSTORE_SETUP.md)**).
-   - Then run **Chromium Engine Build** with `mode = release`, `arch = arm64`, `kind = apk`.
+1. **Tag-Triggered Versioned Releases (Recommended):**
+   - Push a tag ending in **`-debug`** (e.g. `v1.0.0-debug`) to automatically compile a Debug browser APK and publish a GitHub Pre-release (zero secrets needed).
+   - First add `UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, and `KEY_PASSWORD` in **Settings → Secrets and variables → Actions** (see **[docs/KEYSTORE_SETUP.md](docs/KEYSTORE_SETUP.md)**), then push a release tag (e.g. `v1.0.0`) to automatically compile and publish a permanently signed Release APK.
+2. **Manual Run (`workflow_dispatch`):**
+   - Open GitHub **Actions** → **Chromium Engine Build** → **Run workflow** and select `debug` or `release`, `arm64` or `x64`, `apk` or `bundle`.
 
 ---
 

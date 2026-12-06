@@ -4,16 +4,19 @@
 name: Chromium Engine Build
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       mode:
         description: 'Build mode (release uses permanent keystore; debug uses debug keystore)'
         required: true
-        default: 'release'
+        default: 'debug'
         type: choice
         options:
-          - release
           - debug
+          - release
       arch:
         description: 'Target CPU architecture'
         required: true
@@ -40,12 +43,67 @@ permissions:
   actions: write
 
 concurrency:
-  group: chromium-engine-${{ inputs.mode }}-${{ inputs.arch }}-${{ inputs.kind }}
+  group: chromium-engine-${{ github.ref_name }}-${{ inputs.mode || 'tag' }}-${{ inputs.arch || 'arm64' }}-${{ inputs.kind || 'apk' }}
   cancel-in-progress: false
 
 jobs:
+  resolve:
+    name: Resolve Version & Build Mode
+    runs-on: ubuntu-24.04
+    outputs:
+      mode: ${{ steps.meta.outputs.mode }}
+      arch: ${{ steps.meta.outputs.arch }}
+      kind: ${{ steps.meta.outputs.kind }}
+      quantanium_version: ${{ steps.meta.outputs.quantanium_version }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      resume_run_id: ${{ steps.meta.outputs.resume_run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        shell: bash
+        env:
+          IN_MODE: ${{ inputs.mode }}
+          IN_ARCH: ${{ inputs.arch }}
+          IN_KIND: ${{ inputs.kind }}
+          IN_RESUME: ${{ inputs.resume_run_id }}
+        run: |
+          set -euo pipefail
+          VERSION_NAME="1.0.0"
+          if [ -f version.properties ]; then
+            # shellcheck disable=SC1091
+            source version.properties
+          fi
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            Q_VER="${TAG#v}"
+            Q_VER="${Q_VER%-debug}"
+            if [[ "$TAG" == *-debug ]]; then
+              MODE="debug"
+            else
+              MODE="release"
+            fi
+            ARCH="arm64"
+            KIND="apk"
+            RESUME=""
+          else
+            TAG=""
+            Q_VER="$VERSION_NAME"
+            MODE="${IN_MODE:-debug}"
+            ARCH="${IN_ARCH:-arm64}"
+            KIND="${IN_KIND:-apk}"
+            RESUME="${IN_RESUME:-}"
+          fi
+          echo "mode=$MODE" >> "$GITHUB_OUTPUT"
+          echo "arch=$ARCH" >> "$GITHUB_OUTPUT"
+          echo "kind=$KIND" >> "$GITHUB_OUTPUT"
+          echo "quantanium_version=$Q_VER" >> "$GITHUB_OUTPUT"
+          echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "resume_run_id=$RESUME" >> "$GITHUB_OUTPUT"
+          echo "[quantanium] resolved mode=$MODE arch=$ARCH kind=$KIND q_ver=$Q_VER tag=$TAG"
+
   build-1:
     name: Stage 01
+    needs: resolve
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     outputs:
@@ -57,10 +115,12 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '1'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
-          resume_run_id: ${{ inputs.resume_run_id }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
+          resume_run_id: ${{ needs.resolve.outputs.resume_run_id }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -70,7 +130,7 @@ jobs:
 
   build-2:
     name: Stage 02
-    needs: build-1
+    needs: [resolve, build-1]
     if: ${{ !cancelled() && needs.build-1.outputs.finished != 'true' && needs.build-1.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -83,9 +143,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '2'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -95,7 +157,7 @@ jobs:
 
   build-3:
     name: Stage 03
-    needs: build-2
+    needs: [resolve, build-2]
     if: ${{ !cancelled() && needs.build-2.outputs.finished != 'true' && needs.build-2.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -108,9 +170,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '3'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -120,7 +184,7 @@ jobs:
 
   build-4:
     name: Stage 04
-    needs: build-3
+    needs: [resolve, build-3]
     if: ${{ !cancelled() && needs.build-3.outputs.finished != 'true' && needs.build-3.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -133,9 +197,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '4'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -145,7 +211,7 @@ jobs:
 
   build-5:
     name: Stage 05
-    needs: build-4
+    needs: [resolve, build-4]
     if: ${{ !cancelled() && needs.build-4.outputs.finished != 'true' && needs.build-4.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -158,9 +224,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '5'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -170,7 +238,7 @@ jobs:
 
   build-6:
     name: Stage 06
-    needs: build-5
+    needs: [resolve, build-5]
     if: ${{ !cancelled() && needs.build-5.outputs.finished != 'true' && needs.build-5.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -183,9 +251,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '6'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -195,7 +265,7 @@ jobs:
 
   build-7:
     name: Stage 07
-    needs: build-6
+    needs: [resolve, build-6]
     if: ${{ !cancelled() && needs.build-6.outputs.finished != 'true' && needs.build-6.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -208,9 +278,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '7'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -220,7 +292,7 @@ jobs:
 
   build-8:
     name: Stage 08
-    needs: build-7
+    needs: [resolve, build-7]
     if: ${{ !cancelled() && needs.build-7.outputs.finished != 'true' && needs.build-7.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -233,9 +305,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '8'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -245,7 +319,7 @@ jobs:
 
   build-9:
     name: Stage 09
-    needs: build-8
+    needs: [resolve, build-8]
     if: ${{ !cancelled() && needs.build-8.outputs.finished != 'true' && needs.build-8.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -258,9 +332,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '9'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -270,7 +346,7 @@ jobs:
 
   build-10:
     name: Stage 10
-    needs: build-9
+    needs: [resolve, build-9]
     if: ${{ !cancelled() && needs.build-9.outputs.finished != 'true' && needs.build-9.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -283,9 +359,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '10'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -295,7 +373,7 @@ jobs:
 
   build-11:
     name: Stage 11
-    needs: build-10
+    needs: [resolve, build-10]
     if: ${{ !cancelled() && needs.build-10.outputs.finished != 'true' && needs.build-10.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -308,9 +386,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '11'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -320,7 +400,7 @@ jobs:
 
   build-12:
     name: Stage 12
-    needs: build-11
+    needs: [resolve, build-11]
     if: ${{ !cancelled() && needs.build-11.outputs.finished != 'true' && needs.build-11.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -333,9 +413,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '12'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -345,7 +427,7 @@ jobs:
 
   build-13:
     name: Stage 13
-    needs: build-12
+    needs: [resolve, build-12]
     if: ${{ !cancelled() && needs.build-12.outputs.finished != 'true' && needs.build-12.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -358,9 +440,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '13'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -370,7 +454,7 @@ jobs:
 
   build-14:
     name: Stage 14
-    needs: build-13
+    needs: [resolve, build-13]
     if: ${{ !cancelled() && needs.build-13.outputs.finished != 'true' && needs.build-13.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -383,9 +467,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '14'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -395,7 +481,7 @@ jobs:
 
   build-15:
     name: Stage 15
-    needs: build-14
+    needs: [resolve, build-14]
     if: ${{ !cancelled() && needs.build-14.outputs.finished != 'true' && needs.build-14.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -408,9 +494,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '15'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -420,7 +508,7 @@ jobs:
 
   build-16:
     name: Stage 16
-    needs: build-15
+    needs: [resolve, build-15]
     if: ${{ !cancelled() && needs.build-15.outputs.finished != 'true' && needs.build-15.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -433,9 +521,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '16'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -445,7 +535,7 @@ jobs:
 
   build-17:
     name: Stage 17
-    needs: build-16
+    needs: [resolve, build-16]
     if: ${{ !cancelled() && needs.build-16.outputs.finished != 'true' && needs.build-16.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -458,9 +548,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '17'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -470,7 +562,7 @@ jobs:
 
   build-18:
     name: Stage 18
-    needs: build-17
+    needs: [resolve, build-17]
     if: ${{ !cancelled() && needs.build-17.outputs.finished != 'true' && needs.build-17.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -483,9 +575,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '18'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -495,7 +589,7 @@ jobs:
 
   build-19:
     name: Stage 19
-    needs: build-18
+    needs: [resolve, build-18]
     if: ${{ !cancelled() && needs.build-18.outputs.finished != 'true' && needs.build-18.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -508,9 +602,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '19'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -520,7 +616,7 @@ jobs:
 
   build-20:
     name: Stage 20
-    needs: build-19
+    needs: [resolve, build-19]
     if: ${{ !cancelled() && needs.build-19.outputs.finished != 'true' && needs.build-19.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -533,9 +629,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '20'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -545,7 +643,7 @@ jobs:
 
   build-21:
     name: Stage 21
-    needs: build-20
+    needs: [resolve, build-20]
     if: ${{ !cancelled() && needs.build-20.outputs.finished != 'true' && needs.build-20.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -558,9 +656,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '21'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -570,7 +670,7 @@ jobs:
 
   build-22:
     name: Stage 22
-    needs: build-21
+    needs: [resolve, build-21]
     if: ${{ !cancelled() && needs.build-21.outputs.finished != 'true' && needs.build-21.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -583,9 +683,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '22'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -595,7 +697,7 @@ jobs:
 
   build-23:
     name: Stage 23
-    needs: build-22
+    needs: [resolve, build-22]
     if: ${{ !cancelled() && needs.build-22.outputs.finished != 'true' && needs.build-22.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -608,9 +710,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '23'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -620,7 +724,7 @@ jobs:
 
   build-24:
     name: Stage 24
-    needs: build-23
+    needs: [resolve, build-23]
     if: ${{ !cancelled() && needs.build-23.outputs.finished != 'true' && needs.build-23.outputs.fatal != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
@@ -633,9 +737,11 @@ jobs:
         uses: ./.github/actions/chromium-stage
         with:
           stage: '24'
-          mode: ${{ inputs.mode }}
-          arch: ${{ inputs.arch }}
-          kind: ${{ inputs.kind }}
+          mode: ${{ needs.resolve.outputs.mode }}
+          arch: ${{ needs.resolve.outputs.arch }}
+          kind: ${{ needs.resolve.outputs.kind }}
+          quantanium_version: ${{ needs.resolve.outputs.quantanium_version }}
+          release_tag: ${{ needs.resolve.outputs.release_tag }}
         env:
           UPLOAD_KEYSTORE_BASE64: ${{ secrets.UPLOAD_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}

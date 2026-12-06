@@ -21,6 +21,14 @@ inputs:
     description: 'Previous workflow run ID to resume from (optional)'
     required: false
     default: ''
+  quantanium_version:
+    description: 'Quantanium version override (defaults to version.properties)'
+    required: false
+    default: ''
+  release_tag:
+    description: 'Optional Git release tag (e.g. v1.0.0 or v1.0.0-debug)'
+    required: false
+    default: ''
 
 outputs:
   finished:
@@ -46,7 +54,12 @@ runs:
         echo "start_ts=$(date +%s)" >> "$GITHUB_OUTPUT"
         if [ "$MODE" = "release" ]; then
           if [ -z "${UPLOAD_KEYSTORE_BASE64:-}" ] || [ -z "${STORE_PASSWORD:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
-            echo "::error::Release build requires UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD secrets. See docs/KEYSTORE_SETUP.md."
+            echo "::error::Release build requires UPLOAD_KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD secrets. See docs/KEYSTORE_SETUP.md or run mode=debug / tag vX.Y.Z-debug."
+            {
+              echo "### Release Keystore Secrets Missing"
+              echo "Add \`UPLOAD_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` in **Settings → Secrets and variables → Actions** (see \`docs/KEYSTORE_SETUP.md\`)."
+              echo "To build an immediately installable Debug APK without secrets, run **Chromium Engine Build** with \`mode: debug\` or push tag \`v1.0.0-debug\`."
+            } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
         fi
@@ -160,6 +173,8 @@ runs:
         ENGINE_BUILD_MODE: ${{ inputs.mode }}
         QUANTANIUM_TARGET_CPU: ${{ inputs.arch }}
         QUANTANIUM_KIND: ${{ inputs.kind }}
+        QUANTANIUM_VERSION: ${{ inputs.quantanium_version }}
+        QUANTANIUM_RELEASE_TAG: ${{ inputs.release_tag }}
         QUANTANIUM_CHECKPOINT_BUDGET_MIN: ${{ steps.budget.outputs.compile_budget_min }}
         QUANTANIUM_CHROMIUM_ROOT: ${{ github.workspace }}/engine/chromium
       run: |
