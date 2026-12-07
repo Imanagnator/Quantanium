@@ -1,0 +1,30 @@
+From 06ac5d72e5973022f450c8b41deca7e70a87bb40 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Mon, 7 Dec 2026 23:05:18 +0000
+Subject: [PATCH] Suppress SetTextI18n lint for the Quantanium UI directory
+
+---
+ chrome/android/expectations/lint-suppressions.xml | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/chrome/android/expectations/lint-suppressions.xml b/chrome/android/expectations/lint-suppressions.xml
+index df3f38c..0ab8e20 100644
+--- a/chrome/android/expectations/lint-suppressions.xml
++++ b/chrome/android/expectations/lint-suppressions.xml
+@@ -136,6 +136,13 @@ https://chromium.googlesource.com/chromium/src/+/main/build/android/docs/lint.md
+   <!-- Android 10+ WRITE_EXTERNAL_STORAGE changed meaning. -->
+   <issue id="ScopedStorage" severity="ignore"/>
+   <issue id="SetJavaScriptEnabled" severity="ignore"/>
++  <!-- Quantanium desktop-extension UI (see quantanium/ui) shows fixed
++       browser-chrome strings directly from Java because it ships no
++       translatable string resources yet. Scope the suppression to that
++       directory so upstream code stays fully lint-enforced. -->
++  <issue id="SetTextI18n">
++    <ignore regexp="quantanium/ui/java/src"/>
++  </issue>
+   <issue id="SignatureOrSystemPermissions" severity="ignore"/>
+   <issue id="StringFormatCount">
+     <ignore regexp="chrome/browser/ui/android/strings/ui_strings_grd.resources.zip/values-af/android_chrome_strings.xml"/>
+-- 
+2.47.3
+

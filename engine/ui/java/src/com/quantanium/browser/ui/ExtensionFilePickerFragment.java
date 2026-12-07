@@ -19,6 +19,7 @@ import androidx.fragment.app.FragmentManager;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.util.Locale;
 import java.util.function.Consumer;
 
 public final class ExtensionFilePickerFragment extends Fragment {
@@ -84,7 +85,8 @@ public final class ExtensionFilePickerFragment extends Fragment {
 
   private static @Nullable File stageToCache(@NonNull Activity activity, @NonNull Uri uri) {
     String fileName = queryDisplayName(activity, uri);
-    String ext = fileName.toLowerCase().endsWith(".zip") ? ".zip" : ".crx";
+    String ext =
+        fileName.toLowerCase(Locale.ROOT).endsWith(".zip") ? ".zip" : ".crx";
     File out = new File(activity.getCacheDir(), "quantanium_ext_install" + ext);
     if (out.exists()) {
       //noinspection ResultOfMethodCallIgnored

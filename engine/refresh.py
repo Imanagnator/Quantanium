@@ -90,6 +90,23 @@ def cmd_refresh(args) -> None:
             cached = os.path.join(args.cache, rel)
             if os.path.isfile(cached):
                 copy_file(cached, os.path.join(tmp, rel))
+            else:
+                # The pristine snapshot cache only contains paths that were
+                # touched by patches at the time of the last fresh checkout
+                # (cmd_save runs once, there). A newly added patch that edits
+                # a path no earlier patch touches has no cached pristine copy;
+                # seed the working repo from the live tree instead. For such
+                # first-touch paths the live file IS the pristine upstream
+                # content (nothing else ever modified it), so the patch applies
+                # exactly as it would on a fresh checkout. NOTE: re-editing a
+                # patch that touches only new paths will NOT re-apply after
+                # the first refresh - add a fresh cache entry or the patch
+                # must be written against the already-patched state.
+                live = os.path.join(args.src, rel)
+                if os.path.isfile(live):
+                    copy_file(live, os.path.join(tmp, rel))
+                    print(f'[quantanium] no pristine snapshot for {rel}; '
+                          'seeded patch base from live tree')
         env = dict(os.environ)
         env.update({
             'GIT_AUTHOR_NAME': 'quantanium',
@@ -118,6 +135,45 @@ def cmd_refresh(args) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def cmd_ensure(args) -> None:
+    """Idempotently guarantee every patch is applied to the live tree.
+
+    Used on resumed trees, where the pristine snapshot cache is not part of
+    the checkpoint (pack-checkpoint.sh packs only src/). For each patch:
+    if reverse-applying it checks out clean, the post-image is already in
+    the tree and it is skipped; otherwise it must forward-apply, or the
+    tree state is inconsistent with the patch set and the build stops.
+    """
+    patches = patch_files(args.patches)
+    if not patches:
+        fatal(f'no *.patch files found in {args.patches!r}; refusing to '
+              'silently continue with an empty patch set')
+    applied = 0
+    skipped = 0
+    for p in patches:
+        name = os.path.basename(p)
+        rev = subprocess.run(
+            ['git', 'apply', '-R', '--check', '--whitespace=nowarn',
+             os.path.abspath(p)],
+            cwd=args.src, capture_output=True, text=True)
+        if rev.returncode == 0:
+            skipped += 1
+            continue
+        fwd = subprocess.run(
+            ['git', 'apply', '--check', '--whitespace=nowarn',
+             os.path.abspath(p)],
+            cwd=args.src, capture_output=True, text=True)
+        if fwd.returncode != 0:
+            fatal(f'ensure failed on {name}: patch is neither already '
+                  f'applied nor applicable to this tree: {fwd.stderr.strip()}')
+        subprocess.run(
+            ['git', 'apply', '--whitespace=nowarn', os.path.abspath(p)],
+            cwd=args.src, check=True)
+        applied += 1
+    print(f'[quantanium] patch ensure complete: {applied} applied, '
+          f'{skipped} already applied')
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -131,13 +187,18 @@ def main() -> None:
     r.add_argument('--cache', required=True)
     r.add_argument('patches', nargs='+')
 
+    e = sub.add_parser('ensure')
+    e.add_argument('--src', required=True)
+    e.add_argument('patches', nargs='+')
+
     c = sub.add_parser('copy')
     c.add_argument('--label', default='files')
     c.add_argument('from_dir')
     c.add_argument('to_dir')
 
     args = ap.parse_args()
-    {'save': cmd_save, 'refresh': cmd_refresh, 'copy': cmd_copy}[args.cmd](args)
+    {'save': cmd_save, 'refresh': cmd_refresh, 'ensure': cmd_ensure,
+     'copy': cmd_copy}[args.cmd](args)
 
 
 if __name__ == '__main__':

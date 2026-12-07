@@ -208,6 +208,14 @@ else
     if [ -d "$CACHE_DIR" ]; then
         python3 "$SCRIPT_DIR/refresh.py" refresh \
             --src "$SRC_DIR" --cache "$CACHE_DIR" "$SCRIPT_DIR/patches"
+    else
+        # Checkpoints pack only src/ (see pack-checkpoint.sh), so a restored
+        # tree has no pristine snapshot cache. Patch state is guaranteed
+        # idempotently instead: every already-applied patch reverse-checks
+        # clean, and anything new (e.g. a lint-suppression patch added after
+        # the failure this run resumes from) forward-applies onto the tree.
+        python3 "$SCRIPT_DIR/refresh.py" ensure \
+            --src "$SRC_DIR" "$SCRIPT_DIR/patches"
     fi
     if write_gn_args || [ ! -f "$SRC_DIR/out/Default/build.ninja" ]; then
         (cd "$SRC_DIR" && gn gen out/Default)

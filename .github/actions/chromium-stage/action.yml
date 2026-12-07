@@ -308,6 +308,52 @@ runs:
           echo "fatal=false" >> "$GITHUB_OUTPUT"
         fi
 
+    # Preserve compile progress even when the stage fails with a
+    # deterministic error. Without this, every fix-then-resume cycle
+    # restarted from the last SUCCESSFUL stage's checkpoint and re-compiled
+    # the whole slice from scratch: the 2026-12-08 lint failure threw away
+    # 2h19m of arm64 compilation exactly this way, because pack_mid only
+    # runs when slice 1 ends cleanly. The tree is consistent here: Siso was
+    # flushed by engine/build.sh before it returned the failure code.
+    - name: Resolve checkpoint slot for post-failure upload
+      id: slot3
+      if: steps.state.outputs.fatal == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CHECKPOINT_BASE_NAME: quantanium-ckpt-${{ inputs.mode }}-${{ inputs.arch }}-${{ inputs.kind }}
+      run: |
+        set -euo pipefail
+        CHECKPOINT_RUN_ID="$GITHUB_RUN_ID" bash .github/scripts/checkpoint-slot.sh resolve >> "$GITHUB_OUTPUT"
+
+    - name: Pack post-failure checkpoint
+      id: pack_fail
+      if: steps.state.outputs.fatal == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        QUANTANIUM_CHECKPOINT_KEY: ${{ env.QUANTANIUM_CHECKPOINT_KEY }}
+      run: |
+        set -euo pipefail
+        mkdir -p "${{ github.workspace }}/engine/chromium/.tmp/ckpt-out"
+        bash .github/scripts/pack-checkpoint.sh pack \
+          "${{ github.workspace }}/engine/chromium" \
+          "${{ github.workspace }}/engine/chromium/.tmp/ckpt-out/checkpoint.tar.zst"
+
+    - name: Upload post-failure checkpoint artifact
+      id: upload_fail
+      if: >-
+        steps.state.outputs.fatal == 'true' &&
+        steps.pack_fail.outcome == 'success'
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.slot3.outputs.next_name }}
+        path: ${{ github.workspace }}/engine/chromium/.tmp/ckpt-out/checkpoint.tar.zst
+        retention-days: 7
+        compression-level: 0
+        if-no-files-found: error
+
     # The mid-stage upload may have claimed steps.slot.outputs.next_name, so
     # re-resolve against THIS run's artifacts before the final upload -
     # upload-artifact@v4 rejects duplicate names within a run.

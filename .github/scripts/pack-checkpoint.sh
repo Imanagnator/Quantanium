@@ -100,6 +100,11 @@ case "$cmd" in
         for f in .gclient .gclient_entries .gclient_previous_sync_commits; do
             [ -f "$root/$f" ] && EXTRA="$EXTRA $f"
         done
+        # The pristine upstream snapshots of every patched path are a few
+        # kilobytes and let refresh.py rebuild patched files on the resume
+        # path (including re-applying EDITED patches); without them a
+        # restored tree can only idempotently ensure unmodified patches.
+        [ -d "$root/.quantanium-pristine" ] && EXTRA="$EXTRA .quantanium-pristine"
 
         # tar exit code 1 only means "files changed while reading" - the
         # archive is still usable; anything higher (or a non-zero zstd /
