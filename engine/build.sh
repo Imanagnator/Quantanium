@@ -125,11 +125,35 @@ write_gn_args() {
 
 ensure_depot_tools
 
+# Guard against silently resuming a tree built from an older Chromium pin:
+# src/.git is deleted after the fresh stage (see below), so the only reliable
+# record of which pin produced this tree is a marker file inside src/. When
+# the pin changes (upgrade watcher bumps chromium.pin), discard the tree and
+# take the fresh path instead of building the OLD version with a NEW name.
+PIN_FILE="$SRC_DIR/.quantanium-pin"
+if [ -f "$SRC_DIR/BUILD.gn" ] && [ -f "$PIN_FILE" ] \
+        && [ "$(tr -d '[:space:]' < "$PIN_FILE")" != "$CHROMIUM_PIN" ]; then
+    echo "[quantanium] chromium.pin changed to $CHROMIUM_PIN; discarding tree built from $(tr -d '[:space:]' < "$PIN_FILE")"
+    rm -rf "$SRC_DIR" "$CACHE_DIR"
+fi
+
 if [ ! -f "$SRC_DIR/BUILD.gn" ]; then
     echo "[quantanium] fresh Chromium checkout for tag $CHROMIUM_PIN"
     rm -rf "$SRC_DIR"
-    git clone --depth 1 --branch "$CHROMIUM_PIN" \
-        https://chromium.googlesource.com/chromium/src.git "$SRC_DIR"
+    for clone_attempt in 1 2 3; do
+        if git clone --depth 1 --branch "$CHROMIUM_PIN" \
+            https://chromium.googlesource.com/chromium/src.git "$SRC_DIR"; then
+            break
+        fi
+        rm -rf "$SRC_DIR"
+        if [ "$clone_attempt" -ge 3 ]; then
+            echo "[quantanium] FATAL: chromium clone failed after 3 attempts" >&2
+            exit 1
+        fi
+        echo "[quantanium] chromium clone failed (attempt $clone_attempt); retrying in 30s"
+        sleep 30
+    done
+    echo "$CHROMIUM_PIN" > "$PIN_FILE"
 
     cat > "$CHROMIUM_ROOT/.gclient" <<'EOF'
 solutions = [
@@ -157,9 +181,8 @@ EOF
         cd "$SRC_DIR"
         gclient runhooks
         rm -rf third_party/angle/third_party/VK-GL-CTS/
-        if [ -x ./build/install-build-deps.sh ]; then
-            sudo ./build/install-build-deps.sh --no-prompt --unsupported
-        fi
+        # (host build dependencies are installed for EVERY stage further
+        # below - not just the fresh path)
         python3 "$SCRIPT_DIR/refresh.py" save \
             --src "$SRC_DIR" --cache "$CACHE_DIR" "$SCRIPT_DIR/patches"
 
@@ -191,6 +214,19 @@ else
     fi
 fi
 
+# Host build dependencies must exist on EVERY stage: each stage runs on a
+# fresh runner, and the resume path used to skip install-build-deps entirely,
+# which can fail a resumed compile on a missing host package. Aerium runs
+# this unconditionally for the same reason. The apt residue must be removed
+# right after - the root filesystem is only a small reserve.
+if [ -x "$SRC_DIR/build/install-build-deps.sh" ]; then
+    sudo "$SRC_DIR/build/install-build-deps.sh" --no-prompt --unsupported || true
+    sudo apt-get clean >/dev/null 2>&1 || true
+    sudo rm -rf /var/lib/apt/lists/* 2>/dev/null || true
+fi
+
+df -h / "$CHROMIUM_ROOT" || true
+
 # Determine parallel jobs conservatively for memory stability (LTO/Blink links are RAM-heavy)
 MEM_GB=$(awk '/MemTotal/ {printf "%d", $2/1024/1024}' /proc/meminfo)
 CPU_CORES=$(nproc)
@@ -203,36 +239,58 @@ else
 fi
 echo "[quantanium] host RAM=${MEM_GB}GB CPU=${CPU_CORES} -> autoninja -j${JOBS} target=${GN_TARGET}"
 
-# Resource & root-disk watchdog (cleans root caches <4GB, sends graceful SIGINT <2GB)
+# Resource watchdog. Run #47675841846 died because the BUILD volume (the LVM
+# under $CHROMIUM_ROOT) filled up while the checkpoint archive was being
+# written - and this watchdog only ever looked at root /. It now watches BOTH
+# filesystems: root still gets cleanup + a graceful stop at 2GB, and the
+# build volume stops the compile gracefully once free space approaches what
+# the checkpoint archive needs (QUANTANIUM_PACK_RESERVE_MB), so packing always
+# has room instead of dying inside zstd.
 DISK_STOP_FLAG="$CHROMIUM_ROOT/.tmp/disk_pause.flag"
 rm -f "$DISK_STOP_FLAG"
 NINJA_PID_FILE="$CHROMIUM_ROOT/.tmp/autoninja.pid"
 rm -f "$NINJA_PID_FILE"
+PACK_RESERVE_MB="${QUANTANIUM_PACK_RESERVE_MB:-27000}"
+
+graceful_compile_stop() {
+    touch "$DISK_STOP_FLAG"
+    local pid
+    pid=$(cat "$NINJA_PID_FILE" 2>/dev/null || true)
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        kill -INT "-$pid" 2>/dev/null || kill -INT "$pid" 2>/dev/null || true
+    fi
+}
 
 quantanium_sample_resources() {
     local diag_log="$DIAG_DIR/stage-resources.txt"
+    local root_avail_mb build_avail_mb
     while true; do
-        local root_avail_mb
         root_avail_mb=$(df -Pm / | awk 'NR==2 {print $4}')
+        build_avail_mb=$(df -Pm "$CHROMIUM_ROOT" | awk 'NR==2 {print $4}')
         {
-            echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) root_free=${root_avail_mb}MB ==="
+            echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) root_free=${root_avail_mb}MB build_free=${build_avail_mb}MB ==="
             free -m | head -n 3
         } >> "$diag_log"
+        echo "[quantanium] resources: root=${root_avail_mb}MB build=${build_avail_mb}MB free"
 
         if [ "$root_avail_mb" -lt 4096 ]; then
             echo "[quantanium] WARNING: root free ${root_avail_mb}MB < 4GB, pruning apt/tmp" >> "$diag_log"
             sudo apt-get clean >/dev/null 2>&1 || true
+            sudo rm -rf /var/lib/apt/lists/* >/dev/null 2>&1 || true
             rm -rf /tmp/pip-* /root/.cache/pip >/dev/null 2>&1 || true
         fi
+
+        if [ "$build_avail_mb" -lt "$PACK_RESERVE_MB" ] && [ -f "$NINJA_PID_FILE" ]; then
+            echo "[quantanium] CRITICAL: build volume free ${build_avail_mb}MB < ${PACK_RESERVE_MB}MB checkpoint reserve" >> "$diag_log"
+            echo "[quantanium] CRITICAL: build volume free ${build_avail_mb}MB < ${PACK_RESERVE_MB}MB checkpoint reserve; stopping compile early so the checkpoint fits"
+            graceful_compile_stop
+            break
+        fi
+
         root_avail_mb=$(df -Pm / | awk 'NR==2 {print $4}')
         if [ "$root_avail_mb" -lt 2048 ] && [ -f "$NINJA_PID_FILE" ]; then
             echo "[quantanium] CRITICAL: root free ${root_avail_mb}MB < 2GB; signaling graceful checkpoint" >> "$diag_log"
-            touch "$DISK_STOP_FLAG"
-            local pid
-            pid=$(cat "$NINJA_PID_FILE" 2>/dev/null || true)
-            if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
-                kill -INT "-$pid" 2>/dev/null || kill -INT "$pid" 2>/dev/null || true
-            fi
+            graceful_compile_stop
             break
         fi
         sleep 30
@@ -277,15 +335,27 @@ run_compile_slice() {
     return "$rc"
 }
 
-SLICE1_MIN=$(( QUANTANIUM_CHECKPOINT_BUDGET_MIN * QUANTANIUM_SLICE_RATIO / 100 ))
-SLICE2_MIN=$(( QUANTANIUM_CHECKPOINT_BUDGET_MIN - SLICE1_MIN ))
+# QUANTANIUM_SLICE_MIN (set by the stage action) makes build.sh run exactly
+# one slice of the given length: the action packs and uploads a mid-stage
+# checkpoint between the two slices, so a runner death in the second half
+# only costs that half instead of the whole stage.
+if [ -n "${QUANTANIUM_SLICE_MIN:-}" ]; then
+    SLICE1_MIN="$QUANTANIUM_SLICE_MIN"
+    SLICE2_MIN=0
+else
+    SLICE1_MIN=$(( QUANTANIUM_CHECKPOINT_BUDGET_MIN * QUANTANIUM_SLICE_RATIO / 100 ))
+    SLICE2_MIN=$(( QUANTANIUM_CHECKPOINT_BUDGET_MIN - SLICE1_MIN ))
+fi
 
 RC=0
 if run_compile_slice "$SLICE1_MIN"; then
     RC=0
 else
     RC=$?
-    if [ "$RC" -eq 124 ] && [ ! -f "$DISK_STOP_FLAG" ] && [ "$SLICE2_MIN" -gt 10 ]; then
+    if [ "$RC" -eq 124 ] && [ ! -f "$DISK_STOP_FLAG" ] \
+            && [ "${QUANTANIUM_MID_STOP:-0}" = "1" ]; then
+        echo "[quantanium] mid-stage boundary reached; handing a checkpoint opportunity back to the stage action"
+    elif [ "$RC" -eq 124 ] && [ ! -f "$DISK_STOP_FLAG" ] && [ "$SLICE2_MIN" -gt 10 ]; then
         echo "[quantanium] slice 1 reached checkpoint boundary; starting slice 2 (${SLICE2_MIN}m)"
         if run_compile_slice "$SLICE2_MIN"; then
             RC=0
@@ -297,6 +367,8 @@ fi
 
 kill "$WATCHDOG_PID" >/dev/null 2>&1 || true
 wait "$WATCHDOG_PID" >/dev/null 2>&1 || true
+
+df -h / "$CHROMIUM_ROOT" || true
 
 # Copy Siso output diagnostics for CI summary
 if [ -f "$SRC_DIR/out/Default/siso_output" ]; then

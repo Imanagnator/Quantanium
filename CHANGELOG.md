@@ -3,6 +3,21 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.0.1] - 2026-12-07
+
+### Fixed
+- **Stage 01 checkpoint disk crash (run #47675841846)**: the pack step wrote the ~20 GB compressed checkpoint onto the same 86 GB volume that already held the Chromium tree, and zstd died with `No space left on device` after 5 h 32 m of otherwise successful work. The checkpoint packer now packs only `chromium/src` + gclient metadata (never depot_tools/caches), measures free space on the build volume before writing, drops re-creatable caches when short, and refuses cleanly instead of dying inside zstd when space is still insufficient.
+- **Watchdog blindness**: the resource watchdog only monitored the small root filesystem while the build volume filled up. It now samples both filesystems and gracefully stops the compile when build-volume free space approaches the checkpoint reserve (default 27 GB), so packing always has room.
+- **Build volume size**: `easimon/maximize-build-space` now removes the preinstalled Android SDK and Docker images, growing the build volume from 86 GB to ~96 GB (matching Aerium).
+- **Silent upgrade bug**: resuming a tree built from an older `chromium.pin` silently kept building the old Chromium version. A pin marker inside `src/` now detects the mismatch and rebuilds fresh for the new pin.
+- **Resume-stage host deps**: `install-build-deps.sh` now runs on every stage (each stage gets a fresh runner), with apt residue cleaned off the root reserve immediately.
+- **Auto-resume dead end**: after a post-compile pack failure no checkpoint existed in the failed run and auto-resume gave up silently. It now falls back to the newest checkpoint artifact anywhere in the repository and resumes from that run.
+
+### Added
+- **Mid-stage checkpoints**: each stage now saves progress between its two compile slices (pack → upload → drop archive → continue), so a runner death or job timeout in the second half costs only that half instead of the whole stage.
+- Checkpoint slot retirement now guarantees exactly one checkpoint artifact per run, preventing `upload-artifact@v4` duplicate-name collisions between the mid and end uploads.
+- Chromium clone retry (3 attempts) for flaky networks.
+
 ## [1.1.0-dev] - 2026-12-06
 
 ### Added

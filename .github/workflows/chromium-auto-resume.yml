@@ -39,9 +39,23 @@ jobs:
           fi
 
           ckpt_name=$(echo "$artifacts" | jq -r '[.artifacts[] | select(.name | startswith("quantanium-ckpt-")) | .name] | first // ""')
+          resume_run_id="$RUN_ID"
+
+          # A stage can fail AFTER compiling for hours (e.g. the checkpoint
+          # pack step hitting a full disk) without uploading any checkpoint
+          # into its own run. In that case fall back to the newest checkpoint
+          # artifact anywhere in the repository - the stage action already
+          # knows how to restore from another run via resume_run_id.
           if [ -z "$ckpt_name" ]; then
-            echo "[quantanium] no checkpoint artifact found to resume from."
-            exit 0
+            echo "[quantanium] no checkpoint in the failed run; searching the whole repository..."
+            all_artifacts=$(gh api "/repos/${REPO}/actions/artifacts?per_page=100")
+            ckpt_name=$(echo "$all_artifacts" | jq -r '[.artifacts[] | select((.name | startswith("quantanium-ckpt-")) and (.expired | not))][0].name // ""')
+            if [ -z "$ckpt_name" ]; then
+              echo "[quantanium] no checkpoint artifact found anywhere to resume from."
+              exit 0
+            fi
+            resume_run_id=$(echo "$all_artifacts" | jq -r '[.artifacts[] | select((.name | startswith("quantanium-ckpt-")) and (.expired | not))][0].workflow_run.id // ""')
+            echo "[quantanium] falling back to checkpoint $ckpt_name from run $resume_run_id"
           fi
 
           # Parse quantanium-ckpt-<mode>-<arch>-<kind>(-b)
@@ -57,9 +71,9 @@ jobs:
             exit 0
           fi
 
-          echo "[quantanium] resuming run_id=$RUN_ID mode=$mode arch=$arch kind=$kind"
+          echo "[quantanium] resuming run_id=$resume_run_id (failed run was $RUN_ID) mode=$mode arch=$arch kind=$kind"
           gh workflow run chromium-build.yml \
             -f mode="$mode" \
             -f arch="$arch" \
             -f kind="$kind" \
-            -f resume_run_id="$RUN_ID"
+            -f resume_run_id="$resume_run_id"

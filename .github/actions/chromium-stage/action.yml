@@ -67,12 +67,19 @@ runs:
     - name: Maximize runner build disk & swap
       uses: easimon/maximize-build-space@v10
       with:
+        # The preinstalled Android SDK (~10 GB) and Docker images are pure
+        # waste here: runhooks installs Chromium's own SDK into the build
+        # tree, and nothing in this pipeline uses Docker. Removing them gives
+        # the build volume the same ~96 GB the reference Aerium pipeline gets;
+        # our first Stage 01 (run #47675841846) died because its 86 GB volume
+        # could not hold the tree AND the checkpoint archive at the same time.
         root-reserve-mb: 16384
         temp-reserve-mb: 2048
         swap-size-mb: 6144
         build-mount-path: ${{ github.workspace }}/engine/chromium
         remove-dotnet: 'true'
-        remove-android: 'false'
+        remove-android: 'true'
+        remove-docker-images: 'true'
         remove-haskell: 'true'
         remove-codeql: 'true'
 
@@ -80,8 +87,9 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        sudo rm -rf /usr/share/swift /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/julia* 2>/dev/null || true
+        sudo rm -rf /usr/share/swift /opt/ghc /opt/hostedtoolcache /usr/local/share/powershell /usr/local/julia* 2>/dev/null || true
         sudo apt-get clean >/dev/null 2>&1 || true
+        sudo rm -rf /var/lib/apt/lists/* 2>/dev/null || true
         df -h / "${{ github.workspace }}/engine/chromium"
 
     - name: Install Chromium build helpers
@@ -90,6 +98,8 @@ runs:
         set -euo pipefail
         sudo apt-get update -qq
         sudo apt-get install -y -qq zstd jq binutils lld pkg-config
+        sudo apt-get clean >/dev/null 2>&1 || true
+        sudo rm -rf /var/lib/apt/lists/* 2>/dev/null || true
 
     - name: Resolve checkpoint slot
       id: slot
@@ -155,7 +165,21 @@ runs:
         COMPILE_BUDGET=$(( 340 - ELAPSED_MIN - RESERVE_MIN ))
         if [ "$COMPILE_BUDGET" -lt 30 ]; then COMPILE_BUDGET=30; fi
         echo "compile_budget_min=$COMPILE_BUDGET" >> "$GITHUB_OUTPUT"
+        echo "slice1_min=$(( COMPILE_BUDGET / 2 ))" >> "$GITHUB_OUTPUT"
+        echo "slice2_min=$(( COMPILE_BUDGET - COMPILE_BUDGET / 2 ))" >> "$GITHUB_OUTPUT"
         echo "[quantanium] stage=${{ inputs.stage }} elapsed=${ELAPSED_MIN}m reserve=${RESERVE_MIN}m budget=${COMPILE_BUDGET}m"
+
+        # Tell the checkpoint packer how much room the last archive needed
+        # (fresh checkpoints have no history yet and fall back to the packer's
+        # own default). The archive is written onto the same volume it was
+        # unpacked from, so its size is the ground truth for the next guard.
+        if [ -f "$CKPT_ROOT/.tmp/ckpt-in/checkpoint.tar.zst" ]; then
+          PREV_MB=$(( $(stat -c%s "$CKPT_ROOT/.tmp/ckpt-in/checkpoint.tar.zst") / 1024 / 1024 ))
+          NEED_MB=$(( PREV_MB * 135 / 100 + 1024 ))
+          echo "QUANTANIUM_PACK_FREE_MB=$NEED_MB" >> "$GITHUB_ENV"
+          echo "[quantanium] previous checkpoint ${PREV_MB}MB; pack guard needs >= ${NEED_MB}MB free"
+        fi
+        df -h / "$CKPT_ROOT" || true
 
         # Pre-build Siso & mtime diagnostics
         if [ -d "$CKPT_ROOT/src/out/Default" ]; then
@@ -165,8 +189,8 @@ runs:
           } > "$CKPT_ROOT/diag/stage-diag.txt"
         fi
 
-    - name: Run Quantanium Engine build stage
-      id: build
+    - name: Run Quantanium Engine build stage (slice 1)
+      id: build1
       continue-on-error: true
       shell: bash
       env:
@@ -177,6 +201,89 @@ runs:
         QUANTANIUM_RELEASE_TAG: ${{ inputs.release_tag }}
         QUANTANIUM_CHECKPOINT_BUDGET_MIN: ${{ steps.budget.outputs.compile_budget_min }}
         QUANTANIUM_CHROMIUM_ROOT: ${{ github.workspace }}/engine/chromium
+        QUANTANIUM_SLICE_MIN: ${{ steps.budget.outputs.slice1_min }}
+        QUANTANIUM_MID_STOP: '1'
+      run: |
+        set -euo pipefail
+        bash engine/build.sh
+
+    - name: Check slice 1 completion
+      id: check1
+      if: always()
+      shell: bash
+      run: |
+        if [ -f "${{ github.workspace }}/engine/chromium/release/finished.mark" ]; then
+          echo "done=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "done=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    # Mid-stage checkpoint (a proven Aerium trick): slice 2 then compiles on
+    # top of an artifact that is ALREADY safely uploaded, so a runner death or
+    # job timeout in the second half costs only slice 2, not the whole stage.
+    - name: Pack mid-stage checkpoint
+      id: pack_mid
+      if: steps.build1.outcome == 'success' && steps.check1.outputs.done != 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        QUANTANIUM_CHECKPOINT_KEY: ${{ env.QUANTANIUM_CHECKPOINT_KEY }}
+      run: |
+        set -euo pipefail
+        mkdir -p "${{ github.workspace }}/engine/chromium/.tmp/ckpt-out"
+        bash .github/scripts/pack-checkpoint.sh pack \
+          "${{ github.workspace }}/engine/chromium" \
+          "${{ github.workspace }}/engine/chromium/.tmp/ckpt-out/checkpoint.tar.zst"
+
+    - name: Upload mid-stage checkpoint artifact
+      id: upload_mid
+      if: steps.pack_mid.outcome == 'success'
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ steps.slot.outputs.next_name }}
+        path: ${{ github.workspace }}/engine/chromium/.tmp/ckpt-out/checkpoint.tar.zst
+        retention-days: 7
+        compression-level: 0
+        if-no-files-found: error
+
+    - name: Retire older checkpoint slot after mid upload
+      if: steps.upload_mid.outcome == 'success' && steps.slot.outputs.restore_name != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CHECKPOINT_BASE_NAME: quantanium-ckpt-${{ inputs.mode }}-${{ inputs.arch }}-${{ inputs.kind }}
+      run: |
+        set -euo pipefail
+        bash .github/scripts/checkpoint-slot.sh retire "${{ steps.slot.outputs.restore_name }}"
+
+    # Frees ~20 GB for slice 2 whether the mid upload succeeded, failed, or
+    # was skipped (rm -rf on a missing dir is a no-op).
+    - name: Drop mid-stage archive before slice 2
+      if: >-
+        steps.build1.outcome == 'success' &&
+        steps.check1.outputs.done != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        rm -rf "${{ github.workspace }}/engine/chromium/.tmp/ckpt-out"
+        df -h "${{ github.workspace }}/engine/chromium" || true
+
+    - name: Run Quantanium Engine build stage (slice 2)
+      id: build2
+      if: steps.build1.outcome == 'success' && steps.check1.outputs.done != 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        ENGINE_BUILD_MODE: ${{ inputs.mode }}
+        QUANTANIUM_TARGET_CPU: ${{ inputs.arch }}
+        QUANTANIUM_KIND: ${{ inputs.kind }}
+        QUANTANIUM_VERSION: ${{ inputs.quantanium_version }}
+        QUANTANIUM_RELEASE_TAG: ${{ inputs.release_tag }}
+        QUANTANIUM_CHECKPOINT_BUDGET_MIN: ${{ steps.budget.outputs.compile_budget_min }}
+        QUANTANIUM_CHROMIUM_ROOT: ${{ github.workspace }}/engine/chromium
+        QUANTANIUM_SLICE_MIN: ${{ steps.budget.outputs.slice2_min }}
+        QUANTANIUM_MID_STOP: '0'
       run: |
         set -euo pipefail
         bash engine/build.sh
@@ -190,16 +297,32 @@ runs:
         if [ -f "$CKPT_ROOT/release/finished.mark" ]; then
           echo "finished=true" >> "$GITHUB_OUTPUT"
           echo "fatal=false" >> "$GITHUB_OUTPUT"
-        elif [ "${{ steps.build.outcome }}" = "success" ]; then
-          echo "finished=false" >> "$GITHUB_OUTPUT"
-          echo "fatal=false" >> "$GITHUB_OUTPUT"
-        else
+        elif [ "${{ steps.build1.outcome }}" != "success" ] || [ "${{ steps.build2.outcome }}" = "failure" ]; then
           echo "finished=false" >> "$GITHUB_OUTPUT"
           echo "fatal=true" >> "$GITHUB_OUTPUT"
           mkdir -p "${{ github.workspace }}/build-error"
           echo "stage=${{ inputs.stage }} mode=${{ inputs.mode }} arch=${{ inputs.arch }}" > "${{ github.workspace }}/build-error/FAILED.txt"
           cp "$CKPT_ROOT/diag/"* "${{ github.workspace }}/build-error/" 2>/dev/null || true
+        else
+          echo "finished=false" >> "$GITHUB_OUTPUT"
+          echo "fatal=false" >> "$GITHUB_OUTPUT"
         fi
+
+    # The mid-stage upload may have claimed steps.slot.outputs.next_name, so
+    # re-resolve against THIS run's artifacts before the final upload -
+    # upload-artifact@v4 rejects duplicate names within a run.
+    - name: Resolve checkpoint slot for end-of-stage upload
+      id: slot2
+      if: steps.state.outputs.finished != 'true' && steps.state.outputs.fatal != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CHECKPOINT_BASE_NAME: quantanium-ckpt-${{ inputs.mode }}-${{ inputs.arch }}-${{ inputs.kind }}
+      run: |
+        set -euo pipefail
+        # Always resolve against the CURRENT run: the mid-stage checkpoint
+        # (if any) was uploaded here, and that is the name we must not reuse.
+        CHECKPOINT_RUN_ID="$GITHUB_RUN_ID" bash .github/scripts/checkpoint-slot.sh resolve >> "$GITHUB_OUTPUT"
 
     - name: Pack checkpoint for next stage
       if: steps.state.outputs.finished != 'true' && steps.state.outputs.fatal != 'true'
@@ -218,21 +341,31 @@ runs:
       if: steps.state.outputs.finished != 'true' && steps.state.outputs.fatal != 'true'
       uses: actions/upload-artifact@v4
       with:
-        name: ${{ steps.slot.outputs.next_name }}
+        name: ${{ steps.slot2.outputs.next_name }}
         path: ${{ github.workspace }}/engine/chromium/.tmp/ckpt-out/checkpoint.tar.zst
-        retention-days: 3
+        retention-days: 7
         compression-level: 0
         if-no-files-found: error
 
-    - name: Retire older checkpoint slot after verified upload
-      if: steps.upload_ckpt.outcome == 'success' && steps.slot.outputs.restore_name != ''
+    # Keep exactly ONE checkpoint artifact in this run: delete every other
+    # quantanium-ckpt-* (the mid-stage slot, the pre-existing restore slot).
+    # Without this, the next stage's upload would collide with an occupied
+    # slot name in the same run and upload-artifact@v4 would fail it.
+    - name: Retire superseded checkpoint slots after verified upload
+      if: steps.upload_ckpt.outcome == 'success'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
-        CHECKPOINT_BASE_NAME: quantanium-ckpt-${{ inputs.mode }}-${{ inputs.arch }}-${{ inputs.kind }}
+        KEEP_NAME: ${{ steps.slot2.outputs.next_name }}
       run: |
         set -euo pipefail
-        bash .github/scripts/checkpoint-slot.sh retire "${{ steps.slot.outputs.restore_name }}"
+        gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/artifacts?per_page=100" \
+          | jq -r --arg keep "$KEEP_NAME" \
+            '.artifacts[] | select((.name | startswith("quantanium-ckpt-")) and .name != $keep) | .id' \
+          | while read -r art_id; do
+              echo "[quantanium] retiring superseded checkpoint artifact id=$art_id"
+              gh api -X DELETE "/repos/${GITHUB_REPOSITORY}/actions/artifacts/${art_id}" >/dev/null || true
+            done
         rm -rf "${{ github.workspace }}/engine/chromium/.tmp/ckpt-out"
 
     - name: Upload deterministic build-error marker on failure

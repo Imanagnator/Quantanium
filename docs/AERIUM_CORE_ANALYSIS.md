@@ -75,3 +75,25 @@ Rather than mixing custom UI directly into Chromium's `chrome/android/` tree:
   - `tools/exodus_scan.py` and VirusTotal verify zero trackers in built APKs and update SVG badges on a `badges` branch.
   - `upstream-watch.yml` monitors Android Stable releases via ChromiumDash and opens an issue whenever `chromium.pin` falls behind.
   - `publish.yml` creates deterministic `versionCode` values, `SHA256SUMS.txt`, and build provenance attestations.
+
+---
+
+## 6. Verified Findings from Quantanium Stage 01 (run #47675841846)
+
+Our first real Stage 01 run confirmed the hard parts of this design work end-to-end and reproduced the exact failure signature Aerium's own source comments describe (their runs 42/43/45).
+
+**What worked (5 h 27 m of successful pipeline)**: tag clone of `chromium 159.0.8154.58` (~10 min including `gclient sync -D --no-history --nohooks` + `runhooks`), `install-build-deps`, 19 pristine upstream snapshots saved, all 8 patches applied via `git am`, google scan, `gn gen`, and two full compile slices (157 m + 158 m) at `-j2` with clean Siso incremental state.
+
+**How it died**: `zstd: error 70 : Write error : No space left on device` 4.5 minutes into the "Pack checkpoint" step. The archive was written into the same filesystem it was compressing, and the volume could not hold tree + archive simultaneously. Aerium survives the identical geometry because:
+
+1. **Their build volume is ~96 GB, not 86 GB** — `remove-android: 'true'` frees the ~10 GB preinstalled Android SDK (runhooks fetches Chromium's own SDK into the tree anyway), plus `remove-docker-images: 'true'`.
+2. **Their archive is src-only** — `tar chromium/src chromium/.gclient ...`; depot_tools, `.vpython`, `.cipd` and `.cache` are deliberately outside the tar and recreated each stage ("each stage re-clones it, which is cheap").
+3. **Root filesystem discipline** — the swap file plus apt installs live inside the 16 GB root reserve; apt lists and `.debs` are deleted on every stage because a full root kills the runner agent itself ("which is why the dead stages have no log at all").
+4. **Mid-stage checkpoints** — Aerium packs between the two compile slices, so a death in slice 2 costs only slice 2; the mid archive is uploaded and then dropped from disk before slice 2 resumes.
+5. **tar resilience details** — `--warning=no-file-changed` plus `PIPESTATUS` handling (tar exit 1 = "files changed while reading" = archive still usable), and a pax-format probe fallback so a flag mismatch never destroys a finished tree.
+6. **Budget measured from stage start** — `STAGE_START_TS` makes the compile window account for the restore/pack round-trip inside the 350-minute job timeout.
+7. **Watchdog watches both filesystems** — root (<4 GB reclaim, <2 GB graceful stop) AND the build volume, logging `root_avail / build_avail / mem / swap` every 2 minutes into diagnostics.
+
+**Quantanium fixes adopted from these findings** (2026-12-07): src-only packing with pre-pack free-space guard, `remove-android`/`remove-docker-images` enabled, dual-filesystem watchdog with a 27 GB checkpoint reserve, mid-stage checkpoint steps with slot re-resolution (upload-artifact@v4 rejects duplicate names within a run), `install-build-deps.sh` on every stage, tar PIPESTATUS/RC tolerance, pin-mismatch detection (`src/.quantanium-pin`) so a `chromium.pin` bump rebuilds fresh instead of silently shipping the old version, clone retries, and an auto-resume fallback to the newest repository-wide checkpoint when the failed run has none.
+
+**Remaining follow-ups**: Aerium's `refresh.py upstream` machinery (incremental re-patching onto a new Chromium tag without a full re-clone) and patch `0038`'s `android_override_version_code` GN arg for deterministic APK version codes are ported in a later release; the pin-mismatch wipe makes upgrades correct in the meantime (full re-sync, slower but safe).
