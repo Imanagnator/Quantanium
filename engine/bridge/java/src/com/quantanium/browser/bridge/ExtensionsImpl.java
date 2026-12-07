@@ -147,7 +147,7 @@ final class ExtensionsImpl implements ExtensionsApi {
     ApplicationStatus.registerStateListenerForActivity(listener, activity);
     dialog.setOnDismissListener(
         closed -> {
-          ApplicationStatus.unregisterStateListenerForActivity(listener);
+          ApplicationStatus.unregisterActivityStateListener(listener);
           respondOnce.onResult(false);
         });
     dialog.show();
