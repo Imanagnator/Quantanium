@@ -75,3 +75,22 @@ Rather than mixing custom UI directly into Chromium's `chrome/android/` tree:
   - `tools/exodus_scan.py` and VirusTotal verify zero trackers in built APKs and update SVG badges on a `badges` branch.
   - `upstream-watch.yml` monitors Android Stable releases via ChromiumDash and opens an issue whenever `chromium.pin` falls behind.
   - `publish.yml` creates deterministic `versionCode` values, `SHA256SUMS.txt`, and build provenance attestations.
+
+---
+
+## 6. Stage 01 Crash Postmortem + Pipeline Hardening (2026-12-07, commit 1b8cf92 on main)
+
+**Failure (run #47675841846, tag v1.0.0-debug):** Stage 01 ran 5 h 32 m successfully (clone, sync, hooks, 8 patches, gn gen, two 157 m compile slices at -j2), then died in the "Pack checkpoint" step: `zstd: error 70 : No space left on device`. The ~20 GB archive was written onto the SAME 86 GB LVM volume that already held the tree; easimon's root watchdog never watched that volume. Auto-resume then found no checkpoint artifact in the failed run and silently stopped.
+
+**Fixes shipped (commit 1b8cf92, verified by engine-verify + local test suite):**
+1. `pack-checkpoint.sh` packs ONLY `src/` + `.gclient*` (never depot_tools/.vpython/.cipd/.cache), measures free space first, drops re-creatable caches when short, refuses cleanly instead of dying in zstd; tar `--warning=no-file-changed` + PIPESTATUS (exit 1 tolerated); pax format probe fallback.
+2. easimon `remove-android` + `remove-docker-images` = true -> build volume 86 -> ~96 GB (matches Aerium).
+3. Watchdog samples BOTH root and build volume; graceful SIGINT stop when build free < 27 GB (QUANTANIUM_PACK_RESERVE_MB) so packing always fits.
+4. Mid-stage checkpoint between the two compile slices (pack -> upload -> drop archive -> slice 2); `slot2` re-resolve + retire-all-except-final prevents upload-artifact@v4 duplicate-name collisions.
+5. `src/.quantanium-pin` marker: a chromium.pin bump now wipes and rebuilds fresh instead of silently shipping the OLD Chromium under a new version name.
+6. `install-build-deps.sh` on EVERY stage (fresh runners each stage), apt lists cleaned each stage; chromium clone retry x3.
+7. Auto-resume falls back to the newest repository-wide checkpoint when the failed run has none; checkpoint retention 3 -> 7 days.
+8. version.properties -> 1.0.1; tag `v1.0.1-debug` pushed; first run on new pipeline: #47741355811.
+
+**Still open (documented in docs/AERIUM_CORE_ANALYSIS.md section 6):** port Aerium's `refresh.py upstream` incremental re-patch machinery; port patch 0038 (`android_override_version_code`) for deterministic APK versionCodes; first real checkpoint pack validation lands ~2.5 h into run #47741355811 (mid-stage) and the old crash point ~5 h in (end pack).
+
