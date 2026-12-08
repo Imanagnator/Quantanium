@@ -43,20 +43,96 @@ cleanup_keys() {
     rm -rf "$SCRIPT_DIR/.keys"
 }
 
+# Locate tools that no longer ship inside an Android SDK build-tools
+# directory: GitHub runner images stopped guaranteeing
+# /usr/local/lib/android, and Chromium fetches aapt2/apksigner as pinned
+# CIPD packages under third_party/android_build_tools instead. Every
+# lookup is fail-soft: a non-matching glob must never kill the caller's
+# `set -euo pipefail` — run 47978536788 died with exit 2 exactly there,
+# when `signer=$(ls -d .../build-tools/*/apksigner ...)` returned ls's
+# exit code 2 through pipefail and set -e aborted before any diagnostic
+# could be printed.
+find_apksigner() {
+    local -a roots=() hits=()
+    [ -n "${ANDROID_HOME:-}" ] && roots+=("$ANDROID_HOME")
+    [ -n "${ANDROID_SDK_ROOT:-}" ] && roots+=("$ANDROID_SDK_ROOT")
+    roots+=("$SRC_DIR/third_party/android_sdk/public")
+    local r c
+    for r in "${roots[@]}"; do
+        for c in "$r"/build-tools/*/apksigner; do
+            [ -f "$c" ] && hits+=("$c")
+        done
+    done
+    if [ "${#hits[@]}" -gt 0 ]; then
+        printf '%s\n' "${hits[@]}" | sort -V | tail -n1
+        return 0
+    fi
+    local jar
+    jar=$(find -L "$SRC_DIR/third_party/android_build_tools/apksigner" \
+        -maxdepth 2 -name 'apksigner*.jar' 2>/dev/null | head -n1 || true)
+    if [ -n "$jar" ]; then
+        local java_bin
+        java_bin=$(find -L "$SRC_DIR/third_party/jdk" -maxdepth 4 \
+            -type f -path '*/bin/java' 2>/dev/null | head -n1 || true)
+        [ -n "$java_bin" ] || java_bin=$(command -v java 2>/dev/null || true)
+        if [ -n "$java_bin" ] && [ -x "$java_bin" ]; then
+            printf 'jar:%s:%s\n' "$jar" "$java_bin"
+            return 0
+        fi
+    fi
+    return 1
+}
+
+find_aapt2() {
+    local -a roots=() hits=()
+    [ -n "${ANDROID_HOME:-}" ] && roots+=("$ANDROID_HOME")
+    [ -n "${ANDROID_SDK_ROOT:-}" ] && roots+=("$ANDROID_SDK_ROOT")
+    roots+=("$SRC_DIR/third_party/android_sdk/public")
+    local r c
+    for r in "${roots[@]}"; do
+        for c in "$r"/build-tools/*/aapt2; do
+            [ -f "$c" ] && hits+=("$c")
+        done
+    done
+    if [ "${#hits[@]}" -gt 0 ]; then
+        printf '%s\n' "${hits[@]}" | sort -V | tail -n1
+        return 0
+    fi
+    # Diagnostic only; the caller tolerates an empty result.
+    find -L "$SRC_DIR/third_party/android_build_tools/aapt2" \
+        -maxdepth 2 -type f -name 'aapt2*' 2>/dev/null | head -n1 || true
+    return 0
+}
+
+# run_apksigner <spec> [args...] — spec is a plain executable path or a
+# "jar:<apksigner.jar>:<java>" triplet produced by find_apksigner.
+run_apksigner() {
+    local spec="$1"
+    shift
+    if [ "${spec#jar:}" != "$spec" ]; then
+        local rest="${spec#jar:}"
+        local jar="${rest%%:*}"
+        local java_bin="${rest#*:}"
+        "$java_bin" -classpath "$jar" com.android.apksigner.ApkSignerTool "$@"
+    else
+        "$spec" "$@"
+    fi
+}
+
 sign_apk_release() {
     local input_apk="$1"
     local output_apk="$2"
     local signer
-    signer=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1)
+    signer=$(find_apksigner || true)
     if [ -z "$signer" ]; then
-        echo "[quantanium] FATAL: apksigner not found under $ANDROID_HOME/build-tools" >&2
+        echo "[quantanium] FATAL: apksigner not found (looked in ANDROID_HOME, ANDROID_SDK_ROOT, third_party/android_sdk/public, third_party/android_build_tools)" >&2
         exit 1
     fi
     (
         set -a
         # shellcheck disable=SC1091
         . "$SCRIPT_DIR/.keys/signing.env"
-        "$signer" sign --ks "$SCRIPT_DIR/.keys/upload.jks" \
+        run_apksigner "$signer" sign --ks "$SCRIPT_DIR/.keys/upload.jks" \
             --ks-key-alias "$keyAlias" \
             --ks-pass "pass:$storePassword" \
             --key-pass "pass:$keyPassword" \
@@ -68,12 +144,17 @@ sign_apk_debug() {
     local input_apk="$1"
     local output_apk="$2"
     local signer
-    signer=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1)
+    signer=$(find_apksigner || true)
     if [ -z "$signer" ]; then
-        echo "[quantanium] FATAL: apksigner not found under $ANDROID_HOME/build-tools" >&2
-        exit 1
+        # Debug APKs are signed by the Chromium build itself: finalize_apk
+        # applies the checked-in build/android/debug.keystore during
+        # chrome_public_apk__create. Shipping that output unchanged is safe
+        # when no standalone apksigner exists on the runner.
+        echo "[quantanium] apksigner not found; keeping the debug signature applied by the Chromium build" >&2
+        cp "$input_apk" "$output_apk"
+        return 0
     fi
-    "$signer" sign --ks "$SCRIPT_DIR/.keys/debug.keystore" \
+    run_apksigner "$signer" sign --ks "$SCRIPT_DIR/.keys/debug.keystore" \
         --ks-key-alias androiddebugkey \
         --ks-pass pass:android \
         --key-pass pass:android \

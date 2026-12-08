@@ -398,6 +398,12 @@ if [ "$RC" -ne 0 ]; then
 fi
 
 # Build completed! Verify, sign, archive symbols, and stamp finished.mark
+# Mark the compile as clean BEFORE packaging: the stage action copies diag/
+# into the build-error bundle and the auto-resume guard uses this file to
+# tell a packaging-side failure (resumable) apart from a deterministic
+# compile error (not resumable). Run 47978536788 compiled for 53 minutes,
+# then died during signing, and was misclassified as deterministic.
+touch "$DIAG_DIR/compile-ok.mark"
 echo "[quantanium] build target $GN_TARGET finished cleanly; packaging outputs..."
 OUT_NAME="Quantanium-v${QUANTANIUM_VERSION}-b${QUANTANIUM_BUILD_CODE}-Chromium-${CHROMIUM_PIN}-${QUANTANIUM_TARGET_CPU}-${ENGINE_BUILD_MODE}.${ARTIFACT_EXT}"
 OUT_PATH="$RELEASE_DIR/$OUT_NAME"
@@ -410,17 +416,20 @@ if [ "$QUANTANIUM_KIND" = "apk" ]; then
     fi
     export ANDROID_HOME="${ANDROID_HOME:-$SRC_DIR/third_party/android_sdk/public}"
     AAPT2=$(ls -d "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | sort -V | tail -n1 || true)
-    if [ -n "$AAPT2" ]; then
-        "$AAPT2" dump badging "$RAW_OUT" | head -n 5 | tee "$DIAG_DIR/badging.txt"
+    if [ -z "$AAPT2" ]; then
+        AAPT2=$(find_aapt2 || true)
+    fi
+    if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
+        "$AAPT2" dump badging "$RAW_OUT" | head -n 5 | tee "$DIAG_DIR/badging.txt" || true
     fi
     if [ "$ENGINE_BUILD_MODE" = "release" ]; then
         sign_apk_release "$RAW_OUT" "$OUT_PATH"
     else
         sign_apk_debug "$RAW_OUT" "$OUT_PATH"
     fi
-    APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n1 || true)
+    APKSIGNER=$(find_apksigner || true)
     if [ -n "$APKSIGNER" ]; then
-        "$APKSIGNER" verify --print-certs "$OUT_PATH" | tee "$DIAG_DIR/cert.txt"
+        run_apksigner "$APKSIGNER" verify --print-certs "$OUT_PATH" | tee "$DIAG_DIR/cert.txt"
     fi
 else
     RAW_OUT="$SRC_DIR/out/Default/apks/ChromePublic.aab"

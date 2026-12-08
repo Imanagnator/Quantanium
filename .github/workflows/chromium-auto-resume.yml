@@ -33,9 +33,28 @@ jobs:
             echo "[quantanium] finished artifact already present; skipping auto-resume."
             exit 0
           fi
-          if echo "$artifacts" | jq -e '.artifacts[] | select(.name | startswith("build-error-"))' >/dev/null; then
-            echo "[quantanium] deterministic build-error marker detected; stopping auto-resume."
-            exit 0
+          # A build-error bundle only marks a deterministic COMPILE error if
+          # the compile itself failed. engine/build.sh touches
+          # diag/compile-ok.mark once siso finished cleanly, so a
+          # packaging-side failure (signing, badging, disk) carries the mark
+          # and stays resumable. Run 47978536788 died in packaging after a
+          # 53-minute clean compile and was wrongly treated as deterministic.
+          err_id=$(echo "$artifacts" | jq -r '[.artifacts[] | select(.name | startswith("build-error-"))][0].id // ""')
+          if [ -n "$err_id" ]; then
+            err_dir=$(mktemp -d)
+            compile_ok=0
+            if curl -sfL -H "Authorization: Bearer $GH_TOKEN" \
+                 -o "$err_dir/bundle.zip" \
+                 "https://api.github.com/repos/${REPO}/actions/artifacts/${err_id}/zip" \
+               && unzip -q -o "$err_dir/bundle.zip" -d "$err_dir" 2>/dev/null; then
+              [ -f "$err_dir/compile-ok.mark" ] && compile_ok=1
+            fi
+            rm -rf "$err_dir"
+            if [ "$compile_ok" != "1" ]; then
+              echo "[quantanium] deterministic build-error marker detected; stopping auto-resume."
+              exit 0
+            fi
+            echo "[quantanium] compile finished cleanly; build-error bundle is a packaging-side failure - resuming."
           fi
 
           ckpt_name=$(echo "$artifacts" | jq -r '[.artifacts[] | select(.name | startswith("quantanium-ckpt-")) | .name] | first // ""')
