@@ -214,6 +214,11 @@ runs:
         mkdir -p "$CKPT_ROOT/diag"
         RESTORE_START=$(date +%s)
         if [ -f "$CKPT_ROOT/.tmp/ckpt-in/checkpoint.tar.zst" ]; then
+          PREV_MB=$(( $(stat -c%s "$CKPT_ROOT/.tmp/ckpt-in/checkpoint.tar.zst") / 1024 / 1024 ))
+          NEED_MB=$(( PREV_MB * 135 / 100 + 1024 ))
+          echo "QUANTANIUM_PACK_FREE_MB=$NEED_MB" >> "$GITHUB_ENV"
+          echo "QUANTANIUM_PACK_RESERVE_MB=$NEED_MB" >> "$GITHUB_ENV"
+          echo "[quantanium] previous checkpoint ${PREV_MB}MB; pack guard needs >= ${NEED_MB}MB free"
           echo "[quantanium] unpacking checkpoint archive..."
           bash .github/scripts/pack-checkpoint.sh unpack "$CKPT_ROOT" "$CKPT_ROOT/.tmp/ckpt-in/checkpoint.tar.zst"
           rm -rf "$CKPT_ROOT/.tmp/ckpt-in"
@@ -230,17 +235,6 @@ runs:
         echo "slice1_min=$(( COMPILE_BUDGET / 2 ))" >> "$GITHUB_OUTPUT"
         echo "slice2_min=$(( COMPILE_BUDGET - COMPILE_BUDGET / 2 ))" >> "$GITHUB_OUTPUT"
         echo "[quantanium] stage=${{ inputs.stage }} elapsed=${ELAPSED_MIN}m reserve=${RESERVE_MIN}m budget=${COMPILE_BUDGET}m"
-
-        # Tell the checkpoint packer how much room the last archive needed
-        # (fresh checkpoints have no history yet and fall back to the packer's
-        # own default). The archive is written onto the same volume it was
-        # unpacked from, so its size is the ground truth for the next guard.
-        if [ -f "$CKPT_ROOT/.tmp/ckpt-in/checkpoint.tar.zst" ]; then
-          PREV_MB=$(( $(stat -c%s "$CKPT_ROOT/.tmp/ckpt-in/checkpoint.tar.zst") / 1024 / 1024 ))
-          NEED_MB=$(( PREV_MB * 135 / 100 + 1024 ))
-          echo "QUANTANIUM_PACK_FREE_MB=$NEED_MB" >> "$GITHUB_ENV"
-          echo "[quantanium] previous checkpoint ${PREV_MB}MB; pack guard needs >= ${NEED_MB}MB free"
-        fi
         df -h / "$CKPT_ROOT" || true
 
         # Pre-build Siso & mtime diagnostics

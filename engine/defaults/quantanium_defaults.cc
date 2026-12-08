@@ -174,8 +174,6 @@ void ApplyFeatureDefaults(base::CommandLine* command_line) {
 void RegisterProfileDefaults(user_prefs::PrefRegistrySyncable* registry) {
   OverrideDefaultPref(registry, prefs::kSearchSuggestEnabled,
                       base::Value(false));
-  OverrideDefaultPref(registry, prefs::kAlternateErrorPagesEnabled,
-                      base::Value(false));
   OverrideDefaultPref(registry, prefs::kEnableDoNotTrack, base::Value(true));
   OverrideDefaultPref(
       registry, prefs::kCookieControlsMode,
@@ -208,7 +206,6 @@ void RegisterProfileDefaults(user_prefs::PrefRegistrySyncable* registry) {
 void RegisterLocalStateDefaults(PrefRegistrySimple* registry) {
   OverrideDefaultPref(registry, metrics::prefs::kMetricsReportingEnabled,
                       base::Value(false));
-  OverrideDefaultPref(registry, prefs::kCloudPrintEmail, base::Value(""));
 }
 
 }  // namespace quantanium
