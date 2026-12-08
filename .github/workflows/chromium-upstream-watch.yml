@@ -5,19 +5,28 @@ name: Chromium Upstream Watch
 
 on:
   schedule:
-    - cron: '0 9 * * *'
+    - cron: '17 7 * * *'
   workflow_dispatch:
     inputs:
       target_version:
         description: 'Optional Chromium version override (empty = latest Android Stable)'
         required: false
         default: ''
+      auto_build:
+        description: 'Trigger build automatically if all patches apply cleanly'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
   pull-requests: write
   issues: write
   actions: write
+
+concurrency:
+  group: chromium-upstream-watch
+  cancel-in-progress: false
 
 jobs:
   check-upstream:
@@ -40,11 +49,19 @@ jobs:
             LATEST="$OVERRIDE"
           else
             LATEST=$(curl -fsSL "https://chromiumdash.appspot.com/fetch_releases?channel=Stable&platform=Android&num=1" \
-              | python3 -c "import json,sys; d=json.load(sys.stdin); print(d[0]['version'])")
+              | jq -r '.[0].version')
           fi
+          case "$LATEST" in
+            ''|null|*[!0-9.]*)
+              echo "[quantanium] FATAL: invalid upstream Chromium version: '$LATEST'" >&2
+              exit 1
+              ;;
+          esac
           echo "pinned=$PINNED" >> "$GITHUB_OUTPUT"
           echo "latest=$LATEST" >> "$GITHUB_OUTPUT"
-          if [ "$PINNED" = "$LATEST" ]; then
+          if [ -z "$OVERRIDE" ] && [ "$(printf '%s\n%s\n' "$PINNED" "$LATEST" | sort -V | tail -n1)" = "$PINNED" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          elif [ "$PINNED" = "$LATEST" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -68,7 +85,7 @@ jobs:
           echo "all_clean=$all_clean" >> "$GITHUB_OUTPUT"
           cat /tmp/patch-report.json
 
-      - name: Create upgrade PR with patch compatibility report
+      - name: Create upgrade PR & trigger automated build when clean
         if: steps.upstream.outputs.changed == 'true'
         shell: bash
         env:
@@ -76,7 +93,9 @@ jobs:
           LATEST: ${{ steps.upstream.outputs.latest }}
           PINNED: ${{ steps.upstream.outputs.pinned }}
           ALL_CLEAN: ${{ steps.check.outputs.all_clean }}
-          AUTO_BUILD: ${{ vars.AUTO_UPGRADE_BUILD || 'false' }}
+          AUTO_BUILD_VAR: ${{ vars.AUTO_UPGRADE_BUILD || 'true' }}
+          AUTO_BUILD_INPUT: ${{ inputs.auto_build }}
+          HAS_RELEASE_KEYS: ${{ secrets.UPLOAD_KEYSTORE_BASE64 != '' && secrets.STORE_PASSWORD != '' && secrets.KEY_PASSWORD != '' }}
         run: |
           set -euo pipefail
           BRANCH="chore/chromium-${LATEST}"
@@ -90,8 +109,26 @@ jobs:
 
           git checkout -b "$BRANCH"
           echo "$LATEST" > engine/chromium.pin
-          git add engine/chromium.pin
-          git commit -m "chore(engine): bump Chromium pin from ${PINNED} to ${LATEST}"
+
+          # Monotonically bump version.properties for the new Chromium release
+          python3 - <<'PY'
+          import pathlib, re
+          vp = pathlib.Path("version.properties")
+          txt = vp.read_text(encoding="utf-8") if vp.exists() else "VERSION_CODE=1\nVERSION_NAME=1.0.1\n"
+          code_m = re.search(r"VERSION_CODE=(\d+)", txt)
+          name_m = re.search(r"VERSION_NAME=([0-9]+\.[0-9]+\.[0-9]+)", txt)
+          code = int(code_m.group(1)) + 1 if code_m else 2
+          if name_m:
+              parts = [int(x) for x in name_m.group(1).split(".")]
+              parts[2] += 1
+              name = ".".join(str(x) for x in parts)
+          else:
+              name = "1.0.2"
+          vp.write_text(f"VERSION_CODE={code}\nVERSION_NAME={name}\n", encoding="utf-8")
+          PY
+
+          git add engine/chromium.pin version.properties
+          git commit -m "chore(engine): upgrade Chromium pin from ${PINNED} to ${LATEST}"
           git push -u origin "$BRANCH"
 
           BODY_FILE=/tmp/pr-body.md
@@ -99,7 +136,7 @@ jobs:
           import json, sys
           pinned, latest, all_clean = sys.argv[1], sys.argv[2], sys.argv[3]
           rep = json.load(open('/tmp/patch-report.json'))
-          print(f"Automated Chromium upstream release detected for **Android Stable**.\n")
+          print("Automated Chromium Android Stable release detected.\n")
           print(f"- **Current pin:** `{pinned}`")
           print(f"- **Upstream release:** `{latest}`")
           print(f"- **All patches clean:** `{all_clean}`\n")
@@ -111,9 +148,9 @@ jobs:
               detail = (item.get('detail') or '').replace('\n', ' ').replace('|', '/')[:160]
               print(f"| `{item['patch']}` | {status} | {detail} |")
           if all_clean == 'true':
-              print("\nAll Quantanium patches applied cleanly against `" + latest + "`. Ready to merge and run **Chromium Engine Build**.")
+              print(f"\nAll Quantanium patches applied cleanly against `{latest}`.")
           else:
-              print("\n⚠️ One or more patches conflicted against `" + latest + "`. Refresh the conflicted patch before building.")
+              print(f"\n⚠️ One or more patches conflicted against `{latest}`. Refresh the conflicted patch before building.")
           PY
 
           if ! gh pr create \
@@ -127,7 +164,13 @@ jobs:
               --body-file "$BODY_FILE" || true
           fi
 
-          if [ "$AUTO_BUILD" = "true" ] && [ "$ALL_CLEAN" = "true" ]; then
-            echo "[quantanium] AUTO_UPGRADE_BUILD=true & all patches clean; dispatching release arm64 build..."
-            gh workflow run chromium-build.yml -f mode=release -f arch=arm64 -f kind=apk || true
+          if [ "$ALL_CLEAN" = "true" ] && [ "$AUTO_BUILD_VAR" != "false" ] && [ "${AUTO_BUILD_INPUT:-true}" != "false" ]; then
+            BUILD_MODE="debug"
+            if [ "$HAS_RELEASE_KEYS" = "true" ]; then
+              BUILD_MODE="release"
+            fi
+            echo "[quantanium] all patches clean; dispatching fresh ${BUILD_MODE} arm64 build on branch ${BRANCH}..."
+            jq -n --arg branch "$BRANCH" --arg mode "$BUILD_MODE" \
+              '{ref: $branch, inputs: {mode: $mode, arch: "arm64", kind: "apk", fresh: true, publish_release: true}}' \
+              | gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/chromium-build.yml/dispatches" --input - || true
           fi

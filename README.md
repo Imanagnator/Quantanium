@@ -13,8 +13,8 @@
 - **Full Desktop Chrome Extensions on Phones**: Enables `is_desktop_android = true`, installs CRX extensions from the Chrome Web Store / Opera Add-ons / Microsoft Edge Add-ons, loads `.crx` and unpacked `.zip` / device storage extensions via zero-permission SAF picker, shows extension toolbar/popups on narrow phone screens, keeps extension workers alive, and enables DevTools on phones.
 - **Opera Mobile-Style Material 3 UI (`engine/ui/`)**: Compiled directly inside Chromium (`quantanium_ui_java = "//quantanium/ui:ui_java"`), providing a floating bottom navigation dock (`Back`, `Forward`, `Search / Speed Dial`, live `Tabs` counter & switcher sheet, and `Desktop Extensions` drawer) wired to real Chromium `TabModelSelector`, `Tab`, `ToolbarManager`, and JNI extension APIs.
 - **24-Stage Checkpointed Chromium CI (`chromium-build.yml`)**: Compiles real Chromium Android (`chrome_public_apk` / `chrome_public_bundle`) on GitHub Actions using alternating two-slot POSIX-mtime-preserving `zstd` checkpoints (`checkpoint-slot.sh`, `pack-checkpoint.sh`), dynamic reserve budgeting, a background disk/RAM watchdog, graceful Siso `SIGINT` flush handling, and optional `QUANTANIUM_CHECKPOINT_KEY` AES-256-CTR encryption.
-- **Auto-Upgrade From Upstream Chromium (`chromium-upstream-watch.yml`)**: Checks Chromium Android Stable daily via `chromiumdash.appspot.com`, tests all 8 Quantanium patches against the new upstream tag in seconds using Gitiles (`engine/tools/check_patches.py`), and automatically opens an upgrade Pull Request updating `engine/chromium.pin` (and optionally triggers a fresh build if repository variable `AUTO_UPGRADE_BUILD=true`).
-- **Auto-Resume & Provenance Publishing**: Automatically recovers from transient runner timeouts (`chromium-auto-resume.yml`) while halting on deterministic compile errors, and publishes verified Draft Releases with SLSA build provenance (`chromium-publish.yml`).
+- **Auto-Upgrade From Upstream Chromium (`chromium-upstream-watch.yml`)**: Checks Chromium Android Stable daily via `chromiumdash.appspot.com`, tests all 9 Quantanium patches against the new upstream tag in seconds using Gitiles (`engine/tools/check_patches.py`), opens an upgrade Pull Request bumping `engine/chromium.pin` and `version.properties`, and automatically triggers a build on the upgrade branch when all patches apply cleanly.
+- **Auto-Resume & Provenance Publishing**: Automatically recovers from transient runner timeouts or failed packaging (`chromium-auto-resume.yml`, with 6h schedule fallback) while halting on deterministic compile errors, and publishes verified GitHub Releases / Pre-releases with SLSA build provenance (`chromium-publish.yml`).
 
 ---
 
@@ -27,7 +27,7 @@ Quantanium/
 │   ├── bridge/                  # Real Java + JNI bridge wired into Chromium Tabs & Extensions
 │   ├── ui/                      # Opera Mobile-style Material 3 bottom dock, Speed Dial, Tabs, Extensions sheets
 │   ├── defaults/                # Feature & pref overrides (privacy defaults, phone DevTools)
-│   ├── patches/                 # 8 verified Chromium 159.0.8154.58 patches
+│   ├── patches/                 # 9 verified Chromium 159.0.8154.58 patches
 │   ├── tools/                   # check_patches.py (Gitiles + retry) & google_scan.py telemetry auditor
 │   ├── args.gn / args.debug.gn  # GN configs (com.quantanium.browser & .debug)
 │   ├── chromium.pin             # Pinned Chromium Android Stable version tag

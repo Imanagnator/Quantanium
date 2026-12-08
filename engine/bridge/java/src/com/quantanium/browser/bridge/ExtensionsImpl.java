@@ -91,7 +91,11 @@ final class ExtensionsImpl implements ExtensionsApi {
     if (coordinator == null) {
       return false;
     }
-    coordinator.showExtensionsMenu();
+    if (id != null && !id.isEmpty()) {
+      coordinator.runAction(id);
+    } else {
+      coordinator.showExtensionsMenu();
+    }
     return true;
   }
 

@@ -29,6 +29,10 @@ inputs:
     description: 'Optional Git release tag (e.g. v1.0.0 or v1.0.0-debug)'
     required: false
     default: ''
+  publish_mode:
+    description: 'public or draft release publishing behavior'
+    required: false
+    default: 'public'
 
 outputs:
   finished:
@@ -147,6 +151,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        QUANTANIUM_CHECKPOINT_KEY: ${{ env.QUANTANIUM_CHECKPOINT_KEY }}
         CKPT_DIR: ${{ github.workspace }}/engine/chromium/.tmp/ckpt-in
         RESTORE_NAME: ${{ steps.slot.outputs.restore_name }}
         FALLBACK_NAME: ${{ steps.slot.outputs.fallback_name }}
@@ -155,7 +160,17 @@ runs:
         set -euo pipefail
         ckpt="$CKPT_DIR/checkpoint.tar.zst"
 
-        zstd_ok() { zstd -q -t "$1" >/dev/null 2>&1; }
+        zstd_ok() {
+          local f="$1"
+          if head -c 8 "$f" 2>/dev/null | grep -q '^Salted__'; then
+            [ -n "${QUANTANIUM_CHECKPOINT_KEY:-}" ] || return 1
+            openssl enc -d -aes-256-ctr -pbkdf2 -iter 10000 \
+              -pass env:QUANTANIUM_CHECKPOINT_KEY -in "$f" 2>/dev/null \
+              | zstd -q -t >/dev/null 2>&1
+          else
+            zstd -q -t "$f" >/dev/null 2>&1
+          fi
+        }
 
         # Re-download an artifact zip through the REST API. The stock
         # download-artifact@v4 action can silently write a truncated file
@@ -187,7 +202,7 @@ runs:
             echo "[quantanium] checkpoint archive verified ($(du -m "$ckpt" | cut -f1) MB)"
             exit 0
           fi
-          echo "[quantanium] WARNING: downloaded checkpoint is truncated; re-downloading..."
+          echo "[quantanium] WARNING: downloaded checkpoint failed integrity check; re-downloading..."
         else
           echo "[quantanium] no checkpoint archive present; re-downloading..."
         fi
@@ -195,12 +210,12 @@ runs:
         for name in "$RESTORE_NAME" "$FALLBACK_NAME"; do
           [ -n "$name" ] || continue
           if fetch_artifact "$name" && [ -f "$ckpt" ] && zstd_ok "$ckpt"; then
-            echo "[quantanium] checkpoint re-download verified OK"
+            echo "[quantanium] checkpoint re-download verified OK ($(du -m "$ckpt" | cut -f1) MB)"
             exit 0
           fi
         done
 
-        echo "[quantanium] FATAL: checkpoint archive is corrupt even after retry; failing fast before compile."
+        echo "[quantanium] FATAL: checkpoint archive is corrupt or unreadable even after retry; failing fast before compile."
         exit 1
 
     - name: Unpack checkpoint & calculate dynamic budget
@@ -237,11 +252,18 @@ runs:
         echo "[quantanium] stage=${{ inputs.stage }} elapsed=${ELAPSED_MIN}m reserve=${RESERVE_MIN}m budget=${COMPILE_BUDGET}m"
         df -h / "$CKPT_ROOT" || true
 
-        # Pre-build Siso & mtime diagnostics
+        # Pre-build Siso & sub-second mtime diagnostics (captured early, printed last)
         if [ -d "$CKPT_ROOT/src/out/Default" ]; then
           {
-            echo "stage=${{ inputs.stage }} ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "stage=${{ inputs.stage }} run=${GITHUB_RUN_ID} attempt=${GITHUB_RUN_ATTEMPT} ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             ls -la --full-time "$CKPT_ROOT/src/out/Default" | grep -E 'siso_fs_state|build\.ninja|args\.gn' || true
+            sample_obj=$(find "$CKPT_ROOT/src/out/Default/obj" -name '*.o' 2>/dev/null | head -n 3 || true)
+            if [ -n "$sample_obj" ]; then
+              echo "--- restored .o mtime sample ---"
+              while read -r o; do
+                [ -n "$o" ] && stat --printf='%n  mtime=%y  size=%s\n' "$o" 2>/dev/null || true
+              done <<< "$sample_obj"
+            fi
           } > "$CKPT_ROOT/diag/stage-diag.txt"
         fi
 
@@ -255,6 +277,7 @@ runs:
         QUANTANIUM_KIND: ${{ inputs.kind }}
         QUANTANIUM_VERSION: ${{ inputs.quantanium_version }}
         QUANTANIUM_RELEASE_TAG: ${{ inputs.release_tag }}
+        QUANTANIUM_PUBLISH_MODE: ${{ inputs.publish_mode }}
         QUANTANIUM_CHECKPOINT_BUDGET_MIN: ${{ steps.budget.outputs.compile_budget_min }}
         QUANTANIUM_CHROMIUM_ROOT: ${{ github.workspace }}/engine/chromium
         QUANTANIUM_SLICE_MIN: ${{ steps.budget.outputs.slice1_min }}
@@ -336,6 +359,7 @@ runs:
         QUANTANIUM_KIND: ${{ inputs.kind }}
         QUANTANIUM_VERSION: ${{ inputs.quantanium_version }}
         QUANTANIUM_RELEASE_TAG: ${{ inputs.release_tag }}
+        QUANTANIUM_PUBLISH_MODE: ${{ inputs.publish_mode }}
         QUANTANIUM_CHECKPOINT_BUDGET_MIN: ${{ steps.budget.outputs.compile_budget_min }}
         QUANTANIUM_CHROMIUM_ROOT: ${{ github.workspace }}/engine/chromium
         QUANTANIUM_SLICE_MIN: ${{ steps.budget.outputs.slice2_min }}
@@ -492,6 +516,7 @@ runs:
       shell: bash
       run: |
         CKPT_ROOT="${{ github.workspace }}/engine/chromium"
+        rm -rf "$CKPT_ROOT/.tmp/ckpt-out" 2>/dev/null || true
         if [ -f "$CKPT_ROOT/diag/stage-diag.txt" ]; then
           echo "=== stage-diag.txt ==="
           cat "$CKPT_ROOT/diag/stage-diag.txt"
@@ -500,6 +525,15 @@ runs:
           echo "=== badging.txt ==="
           cat "$CKPT_ROOT/diag/badging.txt"
         fi
+        if [ -f "$CKPT_ROOT/diag/cert.txt" ]; then
+          echo "=== cert.txt ==="
+          cat "$CKPT_ROOT/diag/cert.txt"
+        fi
+        if [ -s "$CKPT_ROOT/src/out/Default/.siso_failed_targets" ]; then
+          echo "=== .siso_failed_targets ==="
+          cat "$CKPT_ROOT/src/out/Default/.siso_failed_targets"
+        fi
+        # Print siso_output LAST so GitHub's tail-only log view always preserves the actual error.
         if [ -f "$CKPT_ROOT/diag/siso_output_tail.txt" ]; then
           echo "=== siso_output (tail) ==="
           cat "$CKPT_ROOT/diag/siso_output_tail.txt"

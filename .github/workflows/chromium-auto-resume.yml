@@ -7,95 +7,188 @@ on:
   workflow_run:
     workflows: ["Chromium Engine Build"]
     types: [completed]
+  schedule:
+    - cron: '23 */6 * * *'
+  workflow_dispatch:
 
 permissions:
   actions: write
   contents: read
 
+concurrency:
+  group: chromium-auto-resume
+  cancel-in-progress: false
+
 jobs:
   resume-check:
     name: Evaluate interrupted Chromium build
     runs-on: ubuntu-24.04
-    if: ${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.conclusion != 'cancelled' }}
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
+      (github.event.workflow_run.conclusion != 'success' &&
+       github.event.workflow_run.conclusion != 'cancelled' &&
+       (github.event.workflow_run.head_branch == 'main' ||
+        startsWith(github.event.workflow_run.head_branch, 'chore/chromium-')))
 
     steps:
-      - name: Inspect artifacts & trigger resume if transient failure
+      - name: Inspect build state & resume from newest valid checkpoint
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
           REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          EVENT_RUN_ID: ${{ github.event.workflow_run.id || '' }}
+          EVENT_HEAD_SHA: ${{ github.event.workflow_run.head_sha || '' }}
+          BRANCH: ${{ github.event.workflow_run.head_branch || 'main' }}
+          BUILD_WORKFLOW: 'chromium-build.yml'
+          ATTEMPT_CAP: '6'
         run: |
           set -euo pipefail
-          artifacts=$(gh api "/repos/${REPO}/actions/runs/${RUN_ID}/artifacts?per_page=100")
 
-          # Do not resume if engine build already produced output or hit deterministic compile error
-          if echo "$artifacts" | jq -e '.artifacts[] | select(.name | startswith("quantanium-engine-"))' >/dev/null; then
-            echo "[quantanium] finished artifact already present; skipping auto-resume."
+          RUNS="repos/$REPO/actions/workflows/$BUILD_WORKFLOW/runs"
+          stalled=0
+
+          # 1. Never double-dispatch while a Chromium Engine Build is already queued or running.
+          active_json=""
+          for attempt in 1 2; do
+            if [ "$attempt" -eq 2 ]; then
+              sleep 20
+            fi
+            active_json=$(gh api "$RUNS?branch=$BRANCH&per_page=30" \
+              --jq '{workflow_runs: [.workflow_runs[] | select(.status != "completed")]}')
+            if [ "$(jq '.workflow_runs | length' <<<"$active_json")" -gt 0 ]; then
+              echo "[quantanium] another Chromium Engine Build run is still active; skipping auto-resume."
+              exit 0
+            fi
+          done
+
+          # 2. Ignore runs from superseded commits when newer code already landed on main.
+          BRANCH_SHA=$(gh api "repos/$REPO/commits/$BRANCH" --jq '.sha')
+          if [ "$EVENT" = "workflow_run" ] && [ -n "$EVENT_HEAD_SHA" ] && [ "$EVENT_HEAD_SHA" != "$BRANCH_SHA" ]; then
+            echo "[quantanium] $BRANCH moved to $BRANCH_SHA (failed run was $EVENT_HEAD_SHA); skipping stale commit."
             exit 0
           fi
-          # A build-error bundle only marks a deterministic COMPILE error if
-          # the compile itself failed. engine/build.sh touches
-          # diag/compile-ok.mark once siso finished cleanly, so a
-          # packaging-side failure (signing, badging, disk) carries the mark
-          # and stays resumable. Run 47978536788 died in packaging after a
-          # 53-minute clean compile and was wrongly treated as deterministic.
-          err_id=$(echo "$artifacts" | jq -r '[.artifacts[] | select(.name | startswith("build-error-"))][0].id // ""')
-          if [ -n "$err_id" ]; then
+          HEAD_SHA="${EVENT_HEAD_SHA:-$BRANCH_SHA}"
+
+          all_runs_json=$(gh api "$RUNS?head_sha=$HEAD_SHA&per_page=50")
+          if [ "$(jq '.workflow_runs | length' <<<"$all_runs_json")" -eq 0 ]; then
+            echo "[quantanium] no Chromium Engine Build runs recorded for $HEAD_SHA yet."
+            exit 0
+          fi
+
+          # 3. Stop cleanly if any run for this commit already finished and produced an APK/AAB.
+          if jq -e '[.workflow_runs[] | select(.conclusion == "success")] | length > 0' <<<"$all_runs_json" >/dev/null; then
+            echo "[quantanium] build for $HEAD_SHA already succeeded; nothing to resume."
+            exit 0
+          fi
+
+          stall_already_reported() {
+            [ "$EVENT" = "schedule" ] || return 1
+            local last_alarm newest_run
+            last_alarm=$(gh api \
+              "repos/$REPO/actions/workflows/chromium-auto-resume.yml/runs?branch=$BRANCH&status=failure&per_page=1" \
+              --jq '.workflow_runs[0].created_at // empty' 2>/dev/null || true)
+            newest_run=$(jq -r '[.workflow_runs[].created_at] | sort | reverse | .[0] // empty' <<<"$all_runs_json")
+            [ -n "$last_alarm" ] && [ -n "$newest_run" ] && [[ "$last_alarm" > "$newest_run" ]]
+          }
+
+          stall() {
+            echo "[quantanium] $1"
+            if stall_already_reported; then
+              echo "[quantanium] stall already flagged in Actions; not raising duplicate failure."
+              return 0
+            fi
+            stalled=1
+          }
+
+          # Helper: classify deterministic build-error bundles vs packaging/transient errors.
+          is_deterministic_error_run() {
+            local rid="$1" arts err_id err_dir compile_ok=0
+            arts=$(gh api "repos/$REPO/actions/runs/$rid/artifacts?per_page=100" 2>/dev/null || echo '{"artifacts":[]}')
+            if jq -e '.artifacts[] | select(.name | startswith("quantanium-engine-") and (.expired | not))' <<<"$arts" >/dev/null; then
+              return 1
+            fi
+            err_id=$(jq -r '[.artifacts[] | select(.name | startswith("build-error-") and (.expired | not))][0].id // ""' <<<"$arts")
+            [ -n "$err_id" ] || return 1
             err_dir=$(mktemp -d)
-            compile_ok=0
             if curl -sfL -H "Authorization: Bearer $GH_TOKEN" \
                  -o "$err_dir/bundle.zip" \
-                 "https://api.github.com/repos/${REPO}/actions/artifacts/${err_id}/zip" \
+                 "https://api.github.com/repos/$REPO/actions/artifacts/${err_id}/zip" \
                && unzip -q -o "$err_dir/bundle.zip" -d "$err_dir" 2>/dev/null; then
               [ -f "$err_dir/compile-ok.mark" ] && compile_ok=1
             fi
             rm -rf "$err_dir"
-            if [ "$compile_ok" != "1" ]; then
-              echo "[quantanium] deterministic build-error marker detected; stopping auto-resume."
-              exit 0
-            fi
-            echo "[quantanium] compile finished cleanly; build-error bundle is a packaging-side failure - resuming."
-          fi
+            [ "$compile_ok" != "1" ]
+          }
 
-          ckpt_name=$(echo "$artifacts" | jq -r '[.artifacts[] | select(.name | startswith("quantanium-ckpt-")) | .name] | first // ""')
-          resume_run_id="$RUN_ID"
-
-          # A stage can fail AFTER compiling for hours (e.g. the checkpoint
-          # pack step hitting a full disk) without uploading any checkpoint
-          # into its own run. In that case fall back to the newest checkpoint
-          # artifact anywhere in the repository - the stage action already
-          # knows how to restore from another run via resume_run_id.
-          if [ -z "$ckpt_name" ]; then
-            echo "[quantanium] no checkpoint in the failed run; searching the whole repository..."
-            all_artifacts=$(gh api "/repos/${REPO}/actions/artifacts?per_page=100")
-            ckpt_name=$(echo "$all_artifacts" | jq -r '[.artifacts[] | select((.name | startswith("quantanium-ckpt-")) and (.expired | not))][0].name // ""')
-            if [ -z "$ckpt_name" ]; then
-              echo "[quantanium] no checkpoint artifact found anywhere to resume from."
-              exit 0
-            fi
-            resume_run_id=$(echo "$all_artifacts" | jq -r '[.artifacts[] | select((.name | startswith("quantanium-ckpt-")) and (.expired | not))][0].workflow_run.id // ""')
-            echo "[quantanium] falling back to checkpoint $ckpt_name from run $resume_run_id"
-          fi
-
-          # Parse quantanium-ckpt-<mode>-<arch>-<kind>(-b)
-          trimmed="${ckpt_name#quantanium-ckpt-}"
-          trimmed="${trimmed%-b}"
-          IFS='-' read -r mode arch kind <<< "$trimmed"
-
-          # Safety cap: limit automatic resumes across recent runs
-          recent_resumes=$(gh api "/repos/${REPO}/actions/workflows/chromium-auto-resume.yml/runs?per_page=20" \
-            | jq '[.workflow_runs[] | select(.conclusion == "success" and .created_at > (now - 86400 | todate))] | length')
-          if [ "$recent_resumes" -ge 6 ]; then
-            echo "[quantanium] reached 24h auto-resume safety limit ($recent_resumes runs)."
+          # 4. Inspect the newest failed run for finished artifact or deterministic compile failure.
+          newest_failed=$(jq -r '[.workflow_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | sort_by(.run_number) | reverse | .[0].id // empty' <<<"$all_runs_json")
+          if [ -z "$newest_failed" ]; then
+            echo "[quantanium] no failed or timed-out run found for $HEAD_SHA."
             exit 0
           fi
 
-          echo "[quantanium] resuming run_id=$resume_run_id (failed run was $RUN_ID) mode=$mode arch=$arch kind=$kind"
-          # gh workflow run resolves the workflow file from a local git
-          # checkout, which this checkout-less job does not have
-          # ("fatal: not a git repository", run 47942865572). Dispatch
-          # through the REST API instead.
-          jq -n --arg mode "$mode" --arg arch "$arch" --arg kind "$kind" \
-            --arg rid "$resume_run_id" \
-            '{ref: "main", inputs: {mode: $mode, arch: $arch, kind: $kind, resume_run_id: $rid}}' \
-            | gh api -X POST "/repos/${REPO}/actions/workflows/chromium-build.yml/dispatches" --input -
+          if gh api "repos/$REPO/actions/runs/$newest_failed/artifacts?per_page=100" \
+               | jq -e '.artifacts[] | select(.name | startswith("quantanium-engine-"))' >/dev/null; then
+            echo "[quantanium] finished engine artifact already exists on run $newest_failed; skipping auto-resume."
+            exit 0
+          fi
+
+          if is_deterministic_error_run "$newest_failed"; then
+            {
+              echo "## Build stopped on a deterministic error"
+              echo
+              echo "Run \`$newest_failed\` on \`$HEAD_SHA\` failed during GN, patch application, or C++/Java compilation (\`compile-ok.mark\` absent)."
+              echo "Auto-resume will not loop on deterministic errors. Inspect \`siso_output\` in the Stage logs or download \`build-error-*\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            stall "Run $newest_failed failed deterministically; stopping auto-resume."
+            exit "$stalled"
+          fi
+
+          # 5. Walk failed/timed-out/cancelled runs for $HEAD_SHA newest-first for a live checkpoint.
+          RESUME_RUN_ID=""
+          CKPT_NAME=""
+          for candidate in $(jq -r '[.workflow_runs[] | select(.conclusion == "failure" or .conclusion == "timed_out" or .conclusion == "cancelled")] | sort_by(.run_number) | reverse | .[].id' <<<"$all_runs_json"); do
+            cand_ckpt=$(gh api "repos/$REPO/actions/runs/${candidate}/artifacts?per_page=100" 2>/dev/null \
+              | jq -r '[.artifacts[] | select((.name | startswith("quantanium-ckpt-")) and (.expired | not))][0].name // ""')
+            if [ -n "$cand_ckpt" ]; then
+              RESUME_RUN_ID="$candidate"
+              CKPT_NAME="$cand_ckpt"
+              break
+            fi
+          done
+
+          if [ -z "$RESUME_RUN_ID" ]; then
+            {
+              echo "## No surviving checkpoint found to auto-resume"
+              echo
+              echo "No interrupted run on \`$HEAD_SHA\` retained a non-expired \`quantanium-ckpt-*\` artifact."
+              echo "Trigger **Chromium Engine Build** manually to start a fresh build."
+            } >> "$GITHUB_STEP_SUMMARY"
+            stall "No surviving checkpoint found for $HEAD_SHA."
+            exit "$stalled"
+          fi
+
+          # 6. Respect bot resume safety limit per commit SHA.
+          bot_resumes=$(jq '[.workflow_runs[] | select(.actor.login == "github-actions[bot]")] | length' <<<"$all_runs_json")
+          if [ "$bot_resumes" -ge "$ATTEMPT_CAP" ]; then
+            {
+              echo "## Auto-resume cap reached"
+              echo
+              echo "Commit \`$HEAD_SHA\` has already had $bot_resumes automatic bot resumes without completing."
+            } >> "$GITHUB_STEP_SUMMARY"
+            stall "Auto-resume cap ($ATTEMPT_CAP) reached for $HEAD_SHA."
+            exit "$stalled"
+          fi
+
+          trimmed="${CKPT_NAME#quantanium-ckpt-}"
+          trimmed="${trimmed%-b}"
+          IFS='-' read -r mode arch kind <<< "$trimmed"
+          mode="${mode:-debug}"
+          arch="${arch:-arm64}"
+          kind="${kind:-apk}"
+
+          echo "[quantanium] dispatching auto-resume from run $RESUME_RUN_ID on branch $BRANCH ($CKPT_NAME: mode=$mode arch=$arch kind=$kind)"
+          jq -n --arg ref "$BRANCH" --arg mode "$mode" --arg arch "$arch" --arg kind "$kind" --arg rid "$RESUME_RUN_ID" \
+            '{ref: $ref, inputs: {mode: $mode, arch: $arch, kind: $kind, resume_run_id: $rid, fresh: false}}' \
+            | gh api -X POST "repos/${REPO}/actions/workflows/${BUILD_WORKFLOW}/dispatches" --input -

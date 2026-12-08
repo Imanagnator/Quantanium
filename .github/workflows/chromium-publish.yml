@@ -12,12 +12,21 @@ on:
       run_id:
         description: 'Completed Chromium Engine Build run ID to publish'
         required: true
+      draft:
+        description: 'Publish as draft release instead of public pre-release/release'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
   actions: read
   id-token: write
   attestations: write
+
+concurrency:
+  group: chromium-publish
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -39,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           ART_NAME=$(gh api "/repos/${REPO}/actions/runs/${TARGET_RUN}/artifacts?per_page=100" \
-            | jq -r '[.artifacts[] | select(.name | startswith("quantanium-engine-")) | .name] | first // ""')
+            | jq -r '[.artifacts[] | select((.name | startswith("quantanium-engine-")) and (.expired | not)) | .name] | first // ""')
           if [ -z "$ART_NAME" ]; then
             echo "found=false" >> "$GITHUB_OUTPUT"
             echo "[quantanium] no quantanium-engine-* artifact found in run $TARGET_RUN"
@@ -62,33 +71,81 @@ jobs:
         id: meta
         if: steps.find_art.outputs.found == 'true'
         shell: bash
+        env:
+          FORCE_DRAFT: ${{ inputs.draft }}
         run: |
           set -euo pipefail
           cd publish-dist
           sha256sum -c SHA256SUMS.txt
-          PIN=$(tr -d '[:space:]' < version.txt)
-          Q_VER=$( [ -f quantanium-version.txt ] && tr -d '[:space:]' < quantanium-version.txt || echo "1.0.0" )
+
+          QUANTANIUM_MODE="debug"
+          QUANTANIUM_ARCH="arm64"
+          QUANTANIUM_KIND="apk"
+          ART_TRIM="${{ steps.find_art.outputs.artifact_name }}"
+          ART_TRIM="${ART_TRIM#quantanium-engine-}"
+          if echo "$ART_TRIM" | grep -q -- '-'; then
+            IFS='-' read -r QUANTANIUM_MODE QUANTANIUM_ARCH QUANTANIUM_KIND <<< "$ART_TRIM"
+          fi
+          QUANTANIUM_VERSION="1.0.0"
+          QUANTANIUM_BUILD_CODE="1"
+          CHROMIUM_PIN="$(tr -d '[:space:]' < version.txt)"
+          APP_PACKAGE="$([ "$QUANTANIUM_MODE" = "debug" ] && echo "com.quantanium.browser.debug" || echo "com.quantanium.browser")"
+          ARTIFACT_NAME=""
+          if [ -f build-meta.env ]; then
+            # shellcheck disable=SC1091
+            source build-meta.env
+          elif [ -f quantanium-version.txt ]; then
+            QUANTANIUM_VERSION="$(tr -d '[:space:]' < quantanium-version.txt)"
+          fi
+
           REL_TAG=$( [ -f release-tag.txt ] && tr -d '[:space:]' < release-tag.txt || echo "" )
+          PUB_MODE=$( [ -f publish-mode.txt ] && tr -d '[:space:]' < publish-mode.txt || echo "public" )
+
           if [ -n "$REL_TAG" ]; then
             TAG="$REL_TAG"
-            IS_DRAFT="false"
           else
-            TAG="v${Q_VER}-engine-${PIN}-r${{ steps.find_art.outputs.run_id }}"
+            TAG="v${QUANTANIUM_VERSION}-b${QUANTANIUM_BUILD_CODE}-chromium.${CHROMIUM_PIN}-r${{ steps.find_art.outputs.run_id }}-${QUANTANIUM_MODE}"
+          fi
+
+          IS_DRAFT="false"
+          if [ "${FORCE_DRAFT:-false}" = "true" ] || [ "$PUB_MODE" = "draft" ]; then
             IS_DRAFT="true"
           fi
+
           IS_PRERELEASE="false"
-          if echo "$TAG" | grep -qE -- '-(debug|alpha|beta|rc)'; then
+          if [ "$QUANTANIUM_MODE" = "debug" ] || echo "$TAG" | grep -qE -- '-(debug|alpha|beta|rc)'; then
             IS_PRERELEASE="true"
           fi
-          echo "pin=$PIN" >> "$GITHUB_OUTPUT"
-          echo "q_ver=$Q_VER" >> "$GITHUB_OUTPUT"
+
+          MAKE_LATEST="false"
+          if [ "$IS_DRAFT" = "false" ] && [ "$IS_PRERELEASE" = "false" ] && [ "$QUANTANIUM_ARCH" = "arm64" ]; then
+            MAKE_LATEST="true"
+          fi
+
+          SHA_LINE=$(head -n1 SHA256SUMS.txt)
+          SHA_HASH=$(echo "$SHA_LINE" | awk '{print $1}')
+          {
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| **Quantanium Version** | \`${QUANTANIUM_VERSION}\` (build ${QUANTANIUM_BUILD_CODE}) |"
+            echo "| **Chromium Engine** | \`${CHROMIUM_PIN}\` |"
+            echo "| **Package ID** | \`${APP_PACKAGE}\` |"
+            echo "| **ABI / Mode** | \`${QUANTANIUM_ARCH}\` / \`${QUANTANIUM_MODE}\` (\`${QUANTANIUM_KIND}\`) |"
+            echo "| **SHA-256** | \`${SHA_HASH}\` |"
+            echo "| **Build Run** | #${{ steps.find_art.outputs.run_id }} |"
+          } > ../release-notes.md
+
+          echo "pin=$CHROMIUM_PIN" >> "$GITHUB_OUTPUT"
+          echo "q_ver=$QUANTANIUM_VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "draft=$IS_DRAFT" >> "$GITHUB_OUTPUT"
           echo "prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
-          rm -f finished.mark version.txt quantanium-version.txt release-tag.txt
+          echo "make_latest=$MAKE_LATEST" >> "$GITHUB_OUTPUT"
+          rm -f finished.mark version.txt quantanium-version.txt release-tag.txt publish-mode.txt build-meta.env
 
       - name: Attest build provenance
         if: steps.find_art.outputs.found == 'true'
+        continue-on-error: true
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |
@@ -102,8 +159,10 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "Quantanium v${{ steps.meta.outputs.q_ver }} (Chromium ${{ steps.meta.outputs.pin }})"
+          body_path: release-notes.md
           draft: ${{ steps.meta.outputs.draft == 'true' }}
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.meta.outputs.make_latest }}
           generate_release_notes: true
           files: |
             publish-dist/*.apk

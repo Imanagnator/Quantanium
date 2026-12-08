@@ -5,7 +5,7 @@ name: Chromium Engine Verification
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'chore/chromium-*']
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -15,12 +15,36 @@ permissions:
 
 jobs:
   verify-engine:
-    name: Validate Scripts & Upstream Chromium Patches
+    name: Validate Workflows, Scripts & Upstream Chromium Patches
     runs-on: ubuntu-24.04
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Validate GitHub Actions YAML & build metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -c "import yaml" 2>/dev/null || pip install --quiet --break-system-packages pyyaml
+          python3 - <<'PY'
+          import glob, pathlib, re, yaml
+
+          for p in sorted(glob.glob(".github/workflows/*.yml") + glob.glob(".github/actions/*/action.yml")):
+              with open(p, encoding="utf-8") as f:
+                  data = yaml.safe_load(f)
+              assert isinstance(data, dict), f"Invalid YAML object in {p}"
+              print(f"[OK] YAML {p}")
+
+          pin = pathlib.Path("engine/chromium.pin").read_text(encoding="utf-8").strip()
+          assert re.fullmatch(r"\d+\.\d+\.\d+\.\d+", pin), f"Invalid engine/chromium.pin: {pin!r}"
+          print(f"[OK] chromium.pin = {pin}")
+
+          vp = pathlib.Path("version.properties").read_text(encoding="utf-8")
+          assert re.search(r"VERSION_CODE=\d+", vp), "Missing VERSION_CODE in version.properties"
+          assert re.search(r"VERSION_NAME=\d+\.\d+\.\d+", vp), "Missing VERSION_NAME in version.properties"
+          print("[OK] version.properties")
+          PY
 
       - name: Syntax check shell & python build scripts
         shell: bash

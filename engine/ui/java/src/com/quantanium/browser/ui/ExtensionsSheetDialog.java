@@ -182,7 +182,7 @@ final class ExtensionsSheetDialog {
     info.addView(name);
 
     TextView ver = new TextView(activity);
-    ver.setText("v" + ext.version + " • Tap to open extensions menu");
+    ver.setText("v" + ext.version + " \u2022 Tap to open popup / action");
     ver.setTextColor(Color.parseColor("#8CA1C8"));
     ver.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
     info.addView(ver);

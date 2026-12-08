@@ -462,8 +462,19 @@ fi
 
 echo "$CHROMIUM_PIN" > "$RELEASE_DIR/version.txt"
 echo "$QUANTANIUM_VERSION" > "$RELEASE_DIR/quantanium-version.txt"
+echo "${QUANTANIUM_PUBLISH_MODE:-public}" > "$RELEASE_DIR/publish-mode.txt"
 if [ -n "${QUANTANIUM_RELEASE_TAG:-}" ]; then
     echo "$QUANTANIUM_RELEASE_TAG" > "$RELEASE_DIR/release-tag.txt"
 fi
+cat > "$RELEASE_DIR/build-meta.env" <<EOF
+QUANTANIUM_MODE=${ENGINE_BUILD_MODE}
+QUANTANIUM_ARCH=${QUANTANIUM_TARGET_CPU}
+QUANTANIUM_KIND=${QUANTANIUM_KIND}
+QUANTANIUM_VERSION=${QUANTANIUM_VERSION}
+QUANTANIUM_BUILD_CODE=${QUANTANIUM_BUILD_CODE}
+CHROMIUM_PIN=${CHROMIUM_PIN}
+APP_PACKAGE=$([ "$ENGINE_BUILD_MODE" = "debug" ] && echo "com.quantanium.browser.debug" || echo "com.quantanium.browser")
+ARTIFACT_NAME=${OUT_NAME}
+EOF
 date -u +%Y-%m-%dT%H:%M:%SZ > "$RELEASE_DIR/finished.mark"
 echo "[quantanium] release packaged at $OUT_PATH"
