@@ -72,8 +72,11 @@ jobs:
           fi
 
           echo "[quantanium] resuming run_id=$resume_run_id (failed run was $RUN_ID) mode=$mode arch=$arch kind=$kind"
-          gh workflow run chromium-build.yml \
-            -f mode="$mode" \
-            -f arch="$arch" \
-            -f kind="$kind" \
-            -f resume_run_id="$resume_run_id"
+          # gh workflow run resolves the workflow file from a local git
+          # checkout, which this checkout-less job does not have
+          # ("fatal: not a git repository", run 47942865572). Dispatch
+          # through the REST API instead.
+          jq -n --arg mode "$mode" --arg arch "$arch" --arg kind "$kind" \
+            --arg rid "$resume_run_id" \
+            '{ref: "main", inputs: {mode: $mode, arch: $arch, kind: $kind, resume_run_id: $rid}}' \
+            | gh api -X POST "/repos/${REPO}/actions/workflows/chromium-build.yml/dispatches" --input -

@@ -141,6 +141,68 @@ runs:
         run-id: ${{ steps.slot.outputs.source_run_id }}
         github-token: ${{ github.token }}
 
+    - name: Verify checkpoint archive integrity (re-download once if truncated)
+      id: ckpt_verify
+      if: steps.slot.outputs.restore_name != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        CKPT_DIR: ${{ github.workspace }}/engine/chromium/.tmp/ckpt-in
+        RESTORE_NAME: ${{ steps.slot.outputs.restore_name }}
+        FALLBACK_NAME: ${{ steps.slot.outputs.fallback_name }}
+        SRC_RUN_ID: ${{ steps.slot.outputs.source_run_id }}
+      run: |
+        set -euo pipefail
+        ckpt="$CKPT_DIR/checkpoint.tar.zst"
+
+        zstd_ok() { zstd -q -t "$1" >/dev/null 2>&1; }
+
+        # Re-download an artifact zip through the REST API. The stock
+        # download-artifact@v4 action can silently write a truncated file
+        # when the blob stream is cut early (run 47941734771 lost its whole
+        # cycle to "Read error (39): premature end"), so a downloaded
+        # checkpoint is never trusted without a full zstd frame test.
+        fetch_artifact() {
+          local name="$1" art_id
+          art_id=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${SRC_RUN_ID}/artifacts?per_page=100" \
+            | jq -r --arg n "$name" '[.artifacts[] | select(.name == $n and (.expired | not))][0].id // ""')
+          if [ -z "$art_id" ]; then
+            echo "[quantanium] no artifact named $name in run $SRC_RUN_ID"
+            return 1
+          fi
+          echo "[quantanium] re-downloading checkpoint artifact $name (id=$art_id)..."
+          rm -rf "$CKPT_DIR"
+          mkdir -p "$CKPT_DIR"
+          curl -fL --retry 3 --retry-delay 5 --retry-all-errors \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/${art_id}/zip" \
+            -o "$CKPT_DIR/artifact.zip"
+          unzip -q -o "$CKPT_DIR/artifact.zip" -d "$CKPT_DIR"
+          rm -f "$CKPT_DIR/artifact.zip"
+        }
+
+        if [ -f "$ckpt" ]; then
+          if zstd_ok "$ckpt"; then
+            echo "[quantanium] checkpoint archive verified ($(du -m "$ckpt" | cut -f1) MB)"
+            exit 0
+          fi
+          echo "[quantanium] WARNING: downloaded checkpoint is truncated; re-downloading..."
+        else
+          echo "[quantanium] no checkpoint archive present; re-downloading..."
+        fi
+
+        for name in "$RESTORE_NAME" "$FALLBACK_NAME"; do
+          [ -n "$name" ] || continue
+          if fetch_artifact "$name" && [ -f "$ckpt" ] && zstd_ok "$ckpt"; then
+            echo "[quantanium] checkpoint re-download verified OK"
+            exit 0
+          fi
+        done
+
+        echo "[quantanium] FATAL: checkpoint archive is corrupt even after retry; failing fast before compile."
+        exit 1
+
     - name: Unpack checkpoint & calculate dynamic budget
       id: budget
       shell: bash
