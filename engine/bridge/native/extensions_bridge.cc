@@ -52,7 +52,12 @@ constexpr int kResultFailed = 2;
 
 const extensions::Extension* FindInstalled(Profile* profile,
                                            const std::string& id) {
-  return extensions::ExtensionRegistry::Get(profile)->GetInstalledExtension(id);
+  if (!profile || id.empty()) {
+    return nullptr;
+  }
+  extensions::ExtensionRegistry* registry =
+      extensions::ExtensionRegistry::Get(profile);
+  return registry ? registry->GetInstalledExtension(id) : nullptr;
 }
 
 const char* BoolFlag(bool value) {
@@ -81,12 +86,14 @@ void ShowAndroidInstallDialog(
   const auto listed = prompt->GetPermissions();
   for (size_t i = 0; i < listed.permissions.size(); ++i) {
     std::u16string line = listed.permissions[i];
-    for (const std::u16string& detail :
-         {listed.visible_details[i], listed.collapsed_details[i]}) {
-      if (!detail.empty()) {
-        line += u"\n";
-        line += detail;
-      }
+    if (i < listed.visible_details.size() && !listed.visible_details[i].empty()) {
+      line += u"\n";
+      line += listed.visible_details[i];
+    }
+    if (i < listed.collapsed_details.size() &&
+        !listed.collapsed_details[i].empty()) {
+      line += u"\n";
+      line += listed.collapsed_details[i];
     }
     permissions.push_back(base::UTF16ToUTF8(line));
   }
@@ -223,8 +230,14 @@ void OnZipUnpacked(Profile* profile,
 static std::vector<std::string> JNI_ExtensionsImpl_List(JNIEnv* env,
                                                         Profile* profile) {
   std::vector<std::string> fields;
+  if (!profile) {
+    return fields;
+  }
   extensions::ExtensionRegistry* registry =
       extensions::ExtensionRegistry::Get(profile);
+  if (!registry) {
+    return fields;
+  }
   ToolbarActionsModel* toolbar = ToolbarActionsModel::Get(profile);
   for (const auto& extension : registry->GenerateInstalledExtensionsSet()) {
     if (!extensions::ui_util::ShouldDisplayInExtensionSettings(*extension)) {
@@ -237,11 +250,27 @@ static std::vector<std::string> JNI_ExtensionsImpl_List(JNIEnv* env,
     fields.push_back(BoolFlag(registry->enabled_extensions().Contains(id)));
     fields.push_back(
         BoolFlag(extensions::util::IsIncognitoEnabled(id, profile)));
-    fields.push_back(BoolFlag(toolbar && toolbar->IsActionPinned(id)));
+    fields.push_back(BoolFlag(toolbar && toolbar->actions_initialized() &&
+                              toolbar->IsActionPinned(id)));
     fields.push_back(
         BoolFlag(extensions::OptionsPageInfo::HasOptionsPage(extension.get())));
   }
   return fields;
+}
+
+static bool JNI_ExtensionsImpl_HasAction(JNIEnv* env,
+                                         Profile* profile,
+                                         const std::string& id) {
+  if (!profile || id.empty()) {
+    return false;
+  }
+  extensions::ExtensionRegistry* registry =
+      extensions::ExtensionRegistry::Get(profile);
+  if (!registry || !registry->enabled_extensions().Contains(id)) {
+    return false;
+  }
+  ToolbarActionsModel* toolbar = ToolbarActionsModel::Get(profile);
+  return toolbar && toolbar->actions_initialized() && toolbar->HasAction(id);
 }
 
 static void JNI_ExtensionsImpl_SetEnabled(JNIEnv* env,
@@ -253,6 +282,9 @@ static void JNI_ExtensionsImpl_SetEnabled(JNIEnv* env,
   }
   extensions::ExtensionRegistrar* registrar =
       extensions::ExtensionRegistrar::Get(profile);
+  if (!registrar) {
+    return;
+  }
   if (enabled) {
     registrar->EnableExtension(id);
   } else {
@@ -276,6 +308,9 @@ static void JNI_ExtensionsImpl_SetPinned(JNIEnv* env,
                                          Profile* profile,
                                          const std::string& id,
                                          bool pinned) {
+  if (!profile || id.empty()) {
+    return;
+  }
   ToolbarActionsModel* toolbar = ToolbarActionsModel::Get(profile);
   if (!toolbar || !toolbar->actions_initialized() || !toolbar->HasAction(id)) {
     return;
@@ -289,9 +324,14 @@ static void JNI_ExtensionsImpl_Remove(JNIEnv* env,
   if (!FindInstalled(profile, id)) {
     return;
   }
+  extensions::ExtensionRegistrar* registrar =
+      extensions::ExtensionRegistrar::Get(profile);
+  if (!registrar) {
+    return;
+  }
   std::u16string error;
-  extensions::ExtensionRegistrar::Get(profile)->UninstallExtension(
-      id, extensions::UNINSTALL_REASON_USER_INITIATED, &error);
+  registrar->UninstallExtension(id, extensions::UNINSTALL_REASON_USER_INITIATED,
+                                &error);
 }
 
 static std::string JNI_ExtensionsImpl_OptionsUrl(JNIEnv* env,
@@ -310,11 +350,21 @@ static void JNI_ExtensionsImpl_Install(
     const base::android::JavaRef<jobject>& activity,
     const std::string& path,
     const base::android::JavaRef<jobject>& done) {
+  base::android::ScopedJavaGlobalRef<jobject> callback(done);
+  if (!profile || !activity || path.empty()) {
+    base::android::RunIntCallbackAndroid(callback, kResultFailed);
+    return;
+  }
   const base::FilePath file(path);
   base::android::ScopedJavaGlobalRef<jobject> window(activity);
-  base::android::ScopedJavaGlobalRef<jobject> callback(done);
 
   if (file.MatchesExtension(FILE_PATH_LITERAL(".zip"))) {
+    extensions::ExtensionRegistrar* registrar =
+        extensions::ExtensionRegistrar::Get(profile);
+    if (!registrar) {
+      base::android::RunIntCallbackAndroid(callback, kResultFailed);
+      return;
+    }
     extensions::ZipFileInstaller::Create(
         extensions::GetExtensionFileTaskRunner(),
         base::BindOnce(
@@ -322,14 +372,17 @@ static void JNI_ExtensionsImpl_Install(
             extensions::MakeRegisterInExtensionServiceCallback(profile),
             std::move(callback)))
         ->InstallZipFileToUnpackedExtensionsDir(
-            file, extensions::ExtensionRegistrar::Get(profile)
-                      ->unpacked_install_directory());
+            file, registrar->unpacked_install_directory());
     return;
   }
 
   scoped_refptr<extensions::CrxInstaller> installer =
       extensions::CrxInstaller::Create(
           profile, std::make_unique<AndroidInstallPrompt>(profile, window));
+  if (!installer) {
+    base::android::RunIntCallbackAndroid(callback, kResultFailed);
+    return;
+  }
   installer->set_off_store_install_allow_reason(
       extensions::CrxInstaller::OffStoreInstallAllowedFromSettingsPage);
   installer->set_error_on_unsupported_requirements(true);

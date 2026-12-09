@@ -5,10 +5,14 @@ package com.quantanium.browser.ui;
 
 import android.app.Activity;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -19,16 +23,25 @@ import com.quantanium.browser.api.QuantaniumCore;
 import com.quantanium.browser.api.Subscription;
 import com.quantanium.browser.api.TabInfo;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 final class TabSwitcherDialog {
   private TabSwitcherDialog() {}
 
   static void show(@NonNull Activity activity, @NonNull QuantaniumCore core) {
+    if (activity.isFinishing() || activity.isDestroyed()) {
+      return;
+    }
+
     int pad = dp(activity, 16);
     LinearLayout root = new LinearLayout(activity);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setPadding(pad, pad, pad, pad);
-    root.setBackgroundColor(Color.parseColor("#0B1023"));
+    GradientDrawable rootBg = new GradientDrawable();
+    rootBg.setColor(Color.parseColor("#0B1023"));
+    rootBg.setCornerRadius(dp(activity, 18));
+    rootBg.setStroke(dp(activity, 1), Color.parseColor("#25345E"));
+    root.setBackground(rootBg);
 
     LinearLayout header = new LinearLayout(activity);
     header.setOrientation(LinearLayout.HORIZONTAL);
@@ -38,7 +51,12 @@ final class TabSwitcherDialog {
     title.setText("Tabs");
     title.setTextColor(Color.parseColor("#E8EEFF"));
     title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-    title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+    title.setSingleLine(true);
+    title.setEllipsize(TextUtils.TruncateAt.END);
+    LinearLayout.LayoutParams titleLp =
+        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    titleLp.rightMargin = dp(activity, 8);
+    title.setLayoutParams(titleLp);
     header.addView(title);
 
     Button newTabBtn = pill(activity, "+ New Tab", "#00E5FF", "#061326");
@@ -54,13 +72,22 @@ final class TabSwitcherDialog {
     listBox.setPadding(0, dp(activity, 12), 0, 0);
     scroll.addView(listBox);
     LinearLayout.LayoutParams scrollLp =
-        new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 340));
+        new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+    scroll.setMinimumHeight(dp(activity, 200));
     root.addView(scroll, scrollLp);
 
     AlertDialog dialog = new AlertDialog.Builder(activity).setView(root).create();
+    Window window = dialog.getWindow();
+    if (window != null) {
+      window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    }
+    final AtomicBoolean closed = new AtomicBoolean(false);
 
     Runnable renderTabs =
         () -> {
+          if (closed.get() || activity.isFinishing() || activity.isDestroyed()) {
+            return;
+          }
           listBox.removeAllViews();
           List<TabInfo> regular = core.tabs().list(false);
           List<TabInfo> incognito = core.tabs().list(true);
@@ -81,7 +108,11 @@ final class TabSwitcherDialog {
         };
 
     Subscription sub = core.tabs().observe(renderTabs);
-    dialog.setOnDismissListener(d -> sub.dispose());
+    dialog.setOnDismissListener(
+        d -> {
+          closed.set(true);
+          sub.dispose();
+        });
 
     newTabBtn.setOnClickListener(
         v -> {
@@ -123,6 +154,8 @@ final class TabSwitcherDialog {
 
     LinearLayout meta = new LinearLayout(activity);
     meta.setOrientation(LinearLayout.VERTICAL);
+    meta.setMinimumHeight(dp(activity, 48));
+    meta.setGravity(Gravity.CENTER_VERTICAL);
     meta.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
     meta.setOnClickListener(
         v -> {
@@ -137,6 +170,7 @@ final class TabSwitcherDialog {
     title.setTextColor(Color.parseColor("#FFFFFF"));
     title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
     title.setSingleLine(true);
+    title.setEllipsize(TextUtils.TruncateAt.END);
     meta.addView(title);
 
     TextView url = new TextView(activity);
@@ -144,10 +178,11 @@ final class TabSwitcherDialog {
     url.setTextColor(Color.parseColor("#8CA1C8"));
     url.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
     url.setSingleLine(true);
+    url.setEllipsize(TextUtils.TruncateAt.END);
     meta.addView(url);
     row.addView(meta);
 
-    Button closeBtn = pill(activity, "×", "#242D4B", "#DCE7FF");
+    Button closeBtn = pill(activity, "\u00d7", "#242D4B", "#DCE7FF");
     closeBtn.setContentDescription("Close tab " + displayTitle);
     closeBtn.setOnClickListener(v -> core.tabs().close(tab.id));
     row.addView(space(activity, 8));
@@ -162,18 +197,20 @@ final class TabSwitcherDialog {
     btn.setAllCaps(false);
     btn.setTextColor(Color.parseColor(fgHex));
     btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-    btn.setMinHeight(dp(activity, 40));
-    btn.setMinimumHeight(dp(activity, 40));
-    btn.setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 4));
+    btn.setMinHeight(dp(activity, 48));
+    btn.setMinimumHeight(dp(activity, 48));
+    btn.setMinWidth(dp(activity, 48));
+    btn.setMinimumWidth(dp(activity, 48));
+    btn.setPadding(dp(activity, 12), dp(activity, 6), dp(activity, 12), dp(activity, 6));
     GradientDrawable d = new GradientDrawable();
     d.setColor(Color.parseColor(bgHex));
-    d.setCornerRadius(dp(activity, 14));
+    d.setCornerRadius(dp(activity, 16));
     btn.setBackground(d);
     return btn;
   }
 
-  private static LinearLayout space(@NonNull Activity activity, int widthDp) {
-    LinearLayout s = new LinearLayout(activity);
+  private static View space(@NonNull Activity activity, int widthDp) {
+    View s = new View(activity);
     s.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, widthDp), 1));
     return s;
   }

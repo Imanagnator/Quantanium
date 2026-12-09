@@ -9,6 +9,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
+import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
@@ -24,13 +25,21 @@ import java.util.function.Consumer;
 
 public final class ExtensionFilePickerFragment extends Fragment {
   private static final String TAG = "QuantaniumExtPicker";
+  private static final String KEY_LAUNCHED = "quantanium_picker_launched";
+  private static final String CACHE_PREFIX = "quantanium_ext_install_";
   private Consumer<File> mOnPicked;
   private ActivityResultLauncher<Intent> mLauncher;
   private boolean mLaunched;
 
   public static void pickPackage(
       @NonNull FragmentActivity activity, @NonNull Consumer<File> onPicked) {
+    if (activity.isFinishing() || activity.isDestroyed()) {
+      return;
+    }
     FragmentManager fm = activity.getSupportFragmentManager();
+    if (fm.isDestroyed()) {
+      return;
+    }
     Fragment existing = fm.findFragmentByTag(TAG);
     if (existing != null) {
       fm.beginTransaction().remove(existing).commitNowAllowingStateLoss();
@@ -43,20 +52,26 @@ public final class ExtensionFilePickerFragment extends Fragment {
   @Override
   public void onCreate(@Nullable Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
+    if (savedInstanceState != null) {
+      mLaunched = savedInstanceState.getBoolean(KEY_LAUNCHED, false);
+    }
     mLauncher =
         registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(),
             result -> {
               Activity host = getActivity();
-              Uri uri =
-                  (result.getResultCode() == Activity.RESULT_OK && result.getData() != null)
-                      ? result.getData().getData()
-                      : null;
+              boolean ok = result.getResultCode() == Activity.RESULT_OK && result.getData() != null;
+              Uri uri = ok ? result.getData().getData() : null;
               File staged = (host != null && uri != null) ? stageToCache(host, uri) : null;
               Consumer<File> cb = mOnPicked;
               mOnPicked = null;
-              if (isAdded()) {
+              if (isAdded() && !getParentFragmentManager().isDestroyed()) {
                 getParentFragmentManager().beginTransaction().remove(this).commitAllowingStateLoss();
+              }
+              if (uri != null && staged == null && host != null && !host.isFinishing()) {
+                Toast.makeText(
+                        host, "Could not read selected extension file", Toast.LENGTH_SHORT)
+                    .show();
               }
               if (cb != null && staged != null) {
                 cb.accept(staged);
@@ -65,8 +80,20 @@ public final class ExtensionFilePickerFragment extends Fragment {
   }
 
   @Override
+  public void onSaveInstanceState(@NonNull Bundle outState) {
+    super.onSaveInstanceState(outState);
+    outState.putBoolean(KEY_LAUNCHED, mLaunched);
+  }
+
+  @Override
   public void onResume() {
     super.onResume();
+    if (mOnPicked == null) {
+      if (isAdded() && !getParentFragmentManager().isDestroyed()) {
+        getParentFragmentManager().beginTransaction().remove(this).commitAllowingStateLoss();
+      }
+      return;
+    }
     if (!mLaunched) {
       mLaunched = true;
       Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -84,17 +111,25 @@ public final class ExtensionFilePickerFragment extends Fragment {
   }
 
   private static @Nullable File stageToCache(@NonNull Activity activity, @NonNull Uri uri) {
+    File cacheDir = activity.getCacheDir();
+    File[] oldFiles = cacheDir.listFiles();
+    if (oldFiles != null) {
+      for (File f : oldFiles) {
+        if (f.getName().startsWith(CACHE_PREFIX)) {
+          //noinspection ResultOfMethodCallIgnored
+          f.delete();
+        }
+      }
+    }
     String fileName = queryDisplayName(activity, uri);
     String ext =
         fileName.toLowerCase(Locale.ROOT).endsWith(".zip") ? ".zip" : ".crx";
-    File out = new File(activity.getCacheDir(), "quantanium_ext_install" + ext);
-    if (out.exists()) {
-      //noinspection ResultOfMethodCallIgnored
-      out.delete();
-    }
+    File out = new File(cacheDir, CACHE_PREFIX + System.currentTimeMillis() + ext);
     try (InputStream in = activity.getContentResolver().openInputStream(uri);
         FileOutputStream fos = new FileOutputStream(out)) {
       if (in == null) {
+        //noinspection ResultOfMethodCallIgnored
+        out.delete();
         return null;
       }
       byte[] buf = new byte[8192];
@@ -105,6 +140,8 @@ public final class ExtensionFilePickerFragment extends Fragment {
       fos.flush();
       return out;
     } catch (Exception e) {
+      //noinspection ResultOfMethodCallIgnored
+      out.delete();
       return null;
     }
   }

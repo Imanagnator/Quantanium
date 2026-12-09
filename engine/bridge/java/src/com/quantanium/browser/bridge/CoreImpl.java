@@ -33,6 +33,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 final class CoreImpl implements QuantaniumCore {
   private final TabsBridge mTabs = new TabsBridge();
@@ -71,16 +72,20 @@ final class CoreImpl implements QuantaniumCore {
 
   private ChromeActivity resolveChromeActivity() {
     ChromeActivity current = mActiveActivity.get();
-    if (current != null && !current.isDestroyed()) {
+    if (current != null && !current.isDestroyed() && !current.isFinishing()) {
       return current;
     }
     Activity focused = ApplicationStatus.getLastTrackedFocusedActivity();
-    if (focused instanceof ChromeActivity chrome && !chrome.isDestroyed()) {
+    if (focused instanceof ChromeActivity chrome
+        && !chrome.isDestroyed()
+        && !chrome.isFinishing()) {
       mActiveActivity = new WeakReference<>(chrome);
       return chrome;
     }
     for (Activity a : ApplicationStatus.getRunningActivities()) {
-      if (a instanceof ChromeActivity chrome && !chrome.isDestroyed()) {
+      if (a instanceof ChromeActivity chrome
+          && !chrome.isDestroyed()
+          && !chrome.isFinishing()) {
         mActiveActivity = new WeakReference<>(chrome);
         return chrome;
       }
@@ -242,7 +247,23 @@ final class CoreImpl implements QuantaniumCore {
 
     @Override
     public Subscription observe(Runnable onChange) {
-      Runnable notifyUi = () -> PostTask.postTask(TaskTraits.UI_DEFAULT, onChange);
+      if (onChange == null) {
+        return () -> {};
+      }
+      final AtomicBoolean disposed = new AtomicBoolean(false);
+      Runnable notifyUi =
+          () -> {
+            if (disposed.get()) {
+              return;
+            }
+            PostTask.postTask(
+                TaskTraits.UI_DEFAULT,
+                () -> {
+                  if (!disposed.get()) {
+                    onChange.run();
+                  }
+                });
+          };
       TabModelObserver observer =
           new TabModelObserver() {
             @Override
@@ -280,6 +301,9 @@ final class CoreImpl implements QuantaniumCore {
       final List<TabModel> attachedModels = new ArrayList<>();
       Runnable attachIfNeeded =
           () -> {
+            if (disposed.get()) {
+              return;
+            }
             TabModelSelector selector = resolveSelector();
             if (selector == null) {
               return;
@@ -296,6 +320,9 @@ final class CoreImpl implements QuantaniumCore {
       PostTask.runOrPostTask(TaskTraits.UI_DEFAULT, attachIfNeeded);
 
       return () -> {
+        if (!disposed.compareAndSet(false, true)) {
+          return;
+        }
         mActivityAttachedCallbacks.remove(attachIfNeeded);
         PostTask.runOrPostTask(
             TaskTraits.UI_DEFAULT,

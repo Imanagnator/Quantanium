@@ -5,13 +5,18 @@ package com.quantanium.browser.ui;
 
 import android.app.Activity;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import androidx.annotation.NonNull;
@@ -22,11 +27,19 @@ final class QuickJumpDialog {
   private QuickJumpDialog() {}
 
   static void show(@NonNull Activity activity, @NonNull QuantaniumCore core) {
+    if (activity.isFinishing() || activity.isDestroyed()) {
+      return;
+    }
+
     int pad = dp(activity, 16);
     LinearLayout root = new LinearLayout(activity);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setPadding(pad, pad, pad, pad);
-    root.setBackgroundColor(Color.parseColor("#0B1023"));
+    GradientDrawable rootBg = new GradientDrawable();
+    rootBg.setColor(Color.parseColor("#0B1023"));
+    rootBg.setCornerRadius(dp(activity, 18));
+    rootBg.setStroke(dp(activity, 1), Color.parseColor("#25345E"));
+    root.setBackground(rootBg);
 
     TextView heading = new TextView(activity);
     heading.setText("Quantanium Speed Dial");
@@ -38,6 +51,8 @@ final class QuickJumpDialog {
     urlInput.setText(core.navigation().currentUrl());
     urlInput.setSelectAllOnFocus(true);
     urlInput.setSingleLine(true);
+    urlInput.setMinHeight(dp(activity, 48));
+    urlInput.setMinimumHeight(dp(activity, 48));
     urlInput.setHint("Search or enter URL");
     urlInput.setTextColor(Color.parseColor("#FFFFFF"));
     urlInput.setHintTextColor(Color.parseColor("#7D8BAE"));
@@ -57,10 +72,15 @@ final class QuickJumpDialog {
     root.addView(urlInput, inputLp);
 
     AlertDialog dialog = new AlertDialog.Builder(activity).setView(root).create();
+    Window window = dialog.getWindow();
+    if (window != null) {
+      window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    }
 
     Runnable submit =
         () -> {
-          core.navigation().loadUrl(urlInput.getText().toString());
+          CharSequence raw = urlInput.getText();
+          core.navigation().loadUrl(raw == null ? "" : raw.toString());
           dialog.dismiss();
         };
 
@@ -73,6 +93,8 @@ final class QuickJumpDialog {
           return false;
         });
 
+    HorizontalScrollView navScroller = new HorizontalScrollView(activity);
+    navScroller.setHorizontalScrollBarEnabled(false);
     LinearLayout navActions = new LinearLayout(activity);
     navActions.setOrientation(LinearLayout.HORIZONTAL);
     navActions.setGravity(Gravity.CENTER_VERTICAL);
@@ -103,7 +125,8 @@ final class QuickJumpDialog {
     navActions.addView(newTabBtn);
     navActions.addView(space(activity, 6));
     navActions.addView(incogBtn);
-    root.addView(navActions);
+    navScroller.addView(navActions);
+    root.addView(navScroller);
 
     TextView dialsLabel = new TextView(activity);
     dialsLabel.setText("Quick Speed Dial");
@@ -131,6 +154,8 @@ final class QuickJumpDialog {
       String label = dials[i][0];
       String url = dials[i][1];
       Button b = pill(activity, label, "#131B36", "#E8EEFF");
+      b.setSingleLine(true);
+      b.setEllipsize(TextUtils.TruncateAt.END);
       LinearLayout.LayoutParams blp =
           new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
       if (i % 3 != 0) blp.leftMargin = dp(activity, 6);
@@ -159,18 +184,20 @@ final class QuickJumpDialog {
     btn.setAllCaps(false);
     btn.setTextColor(Color.parseColor(fgHex));
     btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-    btn.setMinHeight(dp(activity, 40));
-    btn.setMinimumHeight(dp(activity, 40));
+    btn.setMinHeight(dp(activity, 48));
+    btn.setMinimumHeight(dp(activity, 48));
+    btn.setMinWidth(dp(activity, 48));
+    btn.setMinimumWidth(dp(activity, 48));
     btn.setPadding(dp(activity, 10), dp(activity, 6), dp(activity, 10), dp(activity, 6));
     GradientDrawable d = new GradientDrawable();
     d.setColor(Color.parseColor(bgHex));
-    d.setCornerRadius(dp(activity, 14));
+    d.setCornerRadius(dp(activity, 16));
     btn.setBackground(d);
     return btn;
   }
 
-  private static LinearLayout space(@NonNull Activity activity, int widthDp) {
-    LinearLayout s = new LinearLayout(activity);
+  private static View space(@NonNull Activity activity, int widthDp) {
+    View s = new View(activity);
     s.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, widthDp), 1));
     return s;
   }

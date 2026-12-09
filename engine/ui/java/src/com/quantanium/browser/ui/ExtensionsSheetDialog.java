@@ -5,11 +5,16 @@ package com.quantanium.browser.ui;
 
 import android.app.Activity;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.Button;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -23,16 +28,25 @@ import com.quantanium.browser.api.ExtensionsApi;
 import com.quantanium.browser.api.QuantaniumCore;
 import com.quantanium.browser.api.Subscription;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 final class ExtensionsSheetDialog {
   private ExtensionsSheetDialog() {}
 
   static void show(@NonNull Activity activity, @NonNull QuantaniumCore core) {
+    if (activity.isFinishing() || activity.isDestroyed()) {
+      return;
+    }
+
     int pad = dp(activity, 16);
     LinearLayout root = new LinearLayout(activity);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setPadding(pad, pad, pad, pad);
-    root.setBackgroundColor(Color.parseColor("#0B1023"));
+    GradientDrawable rootBg = new GradientDrawable();
+    rootBg.setColor(Color.parseColor("#0B1023"));
+    rootBg.setCornerRadius(dp(activity, 18));
+    rootBg.setStroke(dp(activity, 1), Color.parseColor("#25345E"));
+    root.setBackground(rootBg);
 
     LinearLayout header = new LinearLayout(activity);
     header.setOrientation(LinearLayout.HORIZONTAL);
@@ -42,13 +56,20 @@ final class ExtensionsSheetDialog {
     title.setText("Desktop Extensions");
     title.setTextColor(Color.parseColor("#E8EEFF"));
     title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-    title.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+    title.setSingleLine(true);
+    title.setEllipsize(TextUtils.TruncateAt.END);
+    LinearLayout.LayoutParams titleLp =
+        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    titleLp.rightMargin = dp(activity, 8);
+    title.setLayoutParams(titleLp);
     header.addView(title);
 
     Button installBtn = makePillButton(activity, "+ Install CRX / ZIP", "#00E5FF", "#061326");
     header.addView(installBtn);
     root.addView(header);
 
+    HorizontalScrollView storeScroller = new HorizontalScrollView(activity);
+    storeScroller.setHorizontalScrollBarEnabled(false);
     LinearLayout storeRow = new LinearLayout(activity);
     storeRow.setOrientation(LinearLayout.HORIZONTAL);
     storeRow.setPadding(0, dp(activity, 10), 0, dp(activity, 10));
@@ -60,20 +81,30 @@ final class ExtensionsSheetDialog {
     storeRow.addView(operaBtn);
     storeRow.addView(spacer(activity, 6));
     storeRow.addView(edgeBtn);
-    root.addView(storeRow);
+    storeScroller.addView(storeRow);
+    root.addView(storeScroller);
 
     ScrollView scroll = new ScrollView(activity);
     LinearLayout listBox = new LinearLayout(activity);
     listBox.setOrientation(LinearLayout.VERTICAL);
     scroll.addView(listBox);
     LinearLayout.LayoutParams scrollLp =
-        new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 340));
+        new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
     root.addView(scroll, scrollLp);
+    scroll.setMinimumHeight(dp(activity, 200));
 
     AlertDialog dialog = new AlertDialog.Builder(activity).setView(root).create();
+    Window window = dialog.getWindow();
+    if (window != null) {
+      window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    }
+    final AtomicBoolean closed = new AtomicBoolean(false);
 
     Runnable renderList =
         () -> {
+          if (closed.get() || activity.isFinishing() || activity.isDestroyed()) {
+            return;
+          }
           listBox.removeAllViews();
           List<ExtensionInfo> items = core.extensions().list();
           if (items.isEmpty()) {
@@ -92,7 +123,11 @@ final class ExtensionsSheetDialog {
         };
 
     Subscription sub = core.extensions().observe(renderList);
-    dialog.setOnDismissListener(d -> sub.dispose());
+    dialog.setOnDismissListener(
+        d -> {
+          closed.set(true);
+          sub.dispose();
+        });
 
     cwsBtn.setOnClickListener(
         v -> {
@@ -112,6 +147,9 @@ final class ExtensionsSheetDialog {
 
     installBtn.setOnClickListener(
         v -> {
+          if (activity.isFinishing() || activity.isDestroyed()) {
+            return;
+          }
           if (activity instanceof FragmentActivity fa) {
             ExtensionFilePickerFragment.pickPackage(
                 fa,
@@ -121,6 +159,12 @@ final class ExtensionsSheetDialog {
                             activity,
                             file,
                             code -> {
+                              // Delete staged temp file once install completes or fails.
+                              //noinspection ResultOfMethodCallIgnored
+                              file.delete();
+                              if (activity.isFinishing() || activity.isDestroyed()) {
+                                return;
+                              }
                               String msg =
                                   code == ExtensionsApi.RESULT_INSTALLED
                                       ? "Extension installed"
@@ -165,13 +209,22 @@ final class ExtensionsSheetDialog {
 
     LinearLayout info = new LinearLayout(activity);
     info.setOrientation(LinearLayout.VERTICAL);
+    info.setMinimumHeight(dp(activity, 48));
+    info.setGravity(Gravity.CENTER_VERTICAL);
     info.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
     info.setOnClickListener(
         v -> {
+          if (!ext.enabled) {
+            Toast.makeText(activity, "Enable extension first to open popup", Toast.LENGTH_SHORT)
+                .show();
+            return;
+          }
           if (core.extensions().openPopup(activity, ext.id)) {
             dialog.dismiss();
           } else {
-            Toast.makeText(activity, "Enable extension to open popup", Toast.LENGTH_SHORT).show();
+            Toast.makeText(
+                    activity, "This extension has no popup or toolbar action", Toast.LENGTH_SHORT)
+                .show();
           }
         });
 
@@ -182,7 +235,10 @@ final class ExtensionsSheetDialog {
     info.addView(name);
 
     TextView ver = new TextView(activity);
-    ver.setText("v" + ext.version + " \u2022 Tap to open popup / action");
+    ver.setText(
+        ext.enabled
+            ? ("v" + ext.version + " \u2022 Tap to open popup / action")
+            : ("v" + ext.version + " \u2022 Disabled"));
     ver.setTextColor(Color.parseColor("#8CA1C8"));
     ver.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
     info.addView(ver);
@@ -190,12 +246,15 @@ final class ExtensionsSheetDialog {
 
     SwitchCompat toggle = new SwitchCompat(activity);
     toggle.setChecked(ext.enabled);
+    toggle.setMinimumWidth(dp(activity, 48));
     toggle.setMinimumHeight(dp(activity, 48));
     toggle.setContentDescription("Toggle " + ext.name);
     toggle.setOnCheckedChangeListener((btn, checked) -> core.extensions().setEnabled(ext.id, checked));
     top.addView(toggle);
     card.addView(top);
 
+    HorizontalScrollView actionsScroller = new HorizontalScrollView(activity);
+    actionsScroller.setHorizontalScrollBarEnabled(false);
     LinearLayout actions = new LinearLayout(activity);
     actions.setOrientation(LinearLayout.HORIZONTAL);
     actions.setPadding(0, dp(activity, 8), 0, 0);
@@ -236,7 +295,8 @@ final class ExtensionsSheetDialog {
     removeBtn.setOnClickListener(v -> core.extensions().remove(ext.id));
     actions.addView(removeBtn);
 
-    card.addView(actions);
+    actionsScroller.addView(actions);
+    card.addView(actionsScroller);
     return card;
   }
 
@@ -247,20 +307,22 @@ final class ExtensionsSheetDialog {
     btn.setAllCaps(false);
     btn.setTextColor(Color.parseColor(fgHex));
     btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-    btn.setMinHeight(dp(activity, 36));
-    btn.setMinimumHeight(dp(activity, 36));
-    int h = dp(activity, 10);
-    int v = dp(activity, 4);
+    btn.setMinHeight(dp(activity, 48));
+    btn.setMinimumHeight(dp(activity, 48));
+    btn.setMinWidth(dp(activity, 48));
+    btn.setMinimumWidth(dp(activity, 48));
+    int h = dp(activity, 12);
+    int v = dp(activity, 6);
     btn.setPadding(h, v, h, v);
     GradientDrawable d = new GradientDrawable();
     d.setColor(Color.parseColor(bgHex));
-    d.setCornerRadius(dp(activity, 18));
+    d.setCornerRadius(dp(activity, 20));
     btn.setBackground(d);
     return btn;
   }
 
-  private static LinearLayout spacer(@NonNull Activity activity, int widthDp) {
-    LinearLayout s = new LinearLayout(activity);
+  private static View spacer(@NonNull Activity activity, int widthDp) {
+    View s = new View(activity);
     s.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, widthDp), 1));
     return s;
   }

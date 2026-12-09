@@ -6,10 +6,12 @@ package com.quantanium.browser.ui;
 import android.app.Activity;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -33,7 +35,7 @@ public final class QuantaniumUiProvider implements UiProvider {
   @Override
   public void onActivityStarted(@NonNull Activity activity) {
     QuantaniumCore core = mCore;
-    if (core == null) {
+    if (core == null || activity.isFinishing() || activity.isDestroyed()) {
       return;
     }
     ViewGroup content = activity.findViewById(android.R.id.content);
@@ -41,7 +43,32 @@ public final class QuantaniumUiProvider implements UiProvider {
       return;
     }
 
-    LinearLayout dock = new LinearLayout(activity);
+    Button backBtn = navButton(activity, "\u2190", "Back");
+    Button fwdBtn = navButton(activity, "\u2192", "Forward");
+    Button hubBtn = pillButton(activity, "Q  Search / Dial", "#00E5FF", "#061326");
+    Button tabsBtn = navButton(activity, "1", "Tabs");
+    Button extBtn = navButton(activity, "Ext", "Desktop Extensions");
+
+    LinearLayout dock =
+        new LinearLayout(activity) {
+          @Override
+          protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            ViewParent parent = getParent();
+            int avail =
+                parent instanceof View pv && pv.getMeasuredWidth() > 0
+                    ? pv.getMeasuredWidth() - dp(activity, 16)
+                    : 0;
+            if (avail > 0) {
+              int reserved = dp(activity, 240);
+              hubBtn.setMaxWidth(Math.max(dp(activity, 96), avail - reserved));
+              if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED
+                  || MeasureSpec.getSize(widthMeasureSpec) > avail) {
+                widthMeasureSpec = MeasureSpec.makeMeasureSpec(avail, MeasureSpec.AT_MOST);
+              }
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+          }
+        };
     dock.setTag(DOCK_TAG);
     dock.setOrientation(LinearLayout.HORIZONTAL);
     dock.setGravity(Gravity.CENTER_VERTICAL);
@@ -55,12 +82,6 @@ public final class QuantaniumUiProvider implements UiProvider {
     bg.setCornerRadius(dp(activity, 28));
     bg.setStroke(dp(activity, 1), Color.parseColor("#2A3A68"));
     dock.setBackground(bg);
-
-    Button backBtn = navButton(activity, "\u2190", "Back");
-    Button fwdBtn = navButton(activity, "\u2192", "Forward");
-    Button hubBtn = pillButton(activity, "Q  Search / Dial", "#00E5FF", "#061326");
-    Button tabsBtn = navButton(activity, "1", "Tabs");
-    Button extBtn = navButton(activity, "Ext", "Desktop Extensions");
 
     backBtn.setOnClickListener(v -> core.navigation().back());
     fwdBtn.setOnClickListener(v -> core.navigation().forward());
@@ -80,22 +101,32 @@ public final class QuantaniumUiProvider implements UiProvider {
 
     Runnable updateCount =
         () -> {
+          if (activity.isFinishing() || activity.isDestroyed() || !dock.isAttachedToWindow()) {
+            return;
+          }
           int total = core.tabs().list(false).size() + core.tabs().list(true).size();
           tabsBtn.setText(String.valueOf(Math.max(1, total)));
           backBtn.setAlpha(core.navigation().canGoBack() ? 1f : 0.45f);
           fwdBtn.setAlpha(core.navigation().canGoForward() ? 1f : 0.45f);
         };
-    Subscription sub = core.tabs().observe(updateCount);
+    final Subscription[] subHolder = new Subscription[1];
     dock.addOnAttachStateChangeListener(
         new View.OnAttachStateChangeListener() {
           @Override
           public void onViewAttachedToWindow(@NonNull View v) {
+            if (subHolder[0] != null) {
+              subHolder[0].dispose();
+            }
+            subHolder[0] = core.tabs().observe(updateCount);
             updateCount.run();
           }
 
           @Override
           public void onViewDetachedFromWindow(@NonNull View v) {
-            sub.dispose();
+            if (subHolder[0] != null) {
+              subHolder[0].dispose();
+              subHolder[0] = null;
+            }
           }
         });
 
@@ -104,6 +135,9 @@ public final class QuantaniumUiProvider implements UiProvider {
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
     lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
     int baseMargin = dp(activity, 12);
+    int sideMargin = dp(activity, 8);
+    lp.leftMargin = sideMargin;
+    lp.rightMargin = sideMargin;
     lp.bottomMargin = baseMargin;
 
     ViewCompat.setOnApplyWindowInsetsListener(
@@ -126,6 +160,7 @@ public final class QuantaniumUiProvider implements UiProvider {
     btn.setText(label);
     btn.setContentDescription(description);
     btn.setAllCaps(false);
+    btn.setSingleLine(true);
     btn.setTextColor(Color.parseColor("#E8EEFF"));
     btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
     int size = dp(activity, 48);
@@ -146,6 +181,8 @@ public final class QuantaniumUiProvider implements UiProvider {
     Button btn = new Button(activity);
     btn.setText(label);
     btn.setAllCaps(false);
+    btn.setSingleLine(true);
+    btn.setEllipsize(TextUtils.TruncateAt.END);
     btn.setTextColor(Color.parseColor(fgHex));
     btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
     int h = dp(activity, 14);

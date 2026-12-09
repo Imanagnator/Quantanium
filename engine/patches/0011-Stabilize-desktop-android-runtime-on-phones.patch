@@ -1,0 +1,105 @@
+From b101303bff3af29017946942ee1bb8739811b2fc Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Tue, 8 Dec 2026 14:19:11 +0000
+Subject: [PATCH] Stabilize desktop Android runtime on phones
+
+---
+ chrome/browser/chrome_browser_field_trials.cc | 23 ++++++++++++-------
+ ...ShrinkExpandHubLayoutAnimatorProvider.java | 23 ++++++++++++++-----
+ 2 files changed, 32 insertions(+), 14 deletions(-)
+
+diff --git a/chrome/browser/chrome_browser_field_trials.cc b/chrome/browser/chrome_browser_field_trials.cc
+index ff54991..8412fbc 100644
+--- a/chrome/browser/chrome_browser_field_trials.cc
++++ b/chrome/browser/chrome_browser_field_trials.cc
+@@ -51,6 +51,7 @@
+ #include "media/audio/audio_features.h"
+ #include "media/base/media_switches.h"
+ #include "sandbox/policy/features.h"
++#include "ui/base/device_form_factor.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/gl/gl_features.h"
+ #include "ui/gl/gl_switches.h"
+@@ -174,8 +175,10 @@ void ChromeBrowserFieldTrials::RegisterFeatureOverrides(
+   feature_overrides.EnableFeature(features::kV8AndroidDesktopHighEndConfig);
+   // TODO(crbug.com/445446479): Remove when rollout is complete to all form
+   // factors.
+-  feature_overrides.EnableFeature(
+-      sandbox::policy::features::kAndroidGpuSandbox);
++  if (ui::GetDeviceFormFactor() != ui::DEVICE_FORM_FACTOR_PHONE) {
++    feature_overrides.EnableFeature(
++        sandbox::policy::features::kAndroidGpuSandbox);
++  }
+   // TODO(crbug.com/437004266): Remove when the feature is stable.
+   feature_overrides.EnableFeature(
+       features::kAlwaysUseAudioManagerOutputFramesPerBuffer);
+@@ -224,12 +227,14 @@ void ChromeBrowserFieldTrials::RegisterFeatureOverrides(
+   // on desktop Android as a native workaround for Intel hardware scalers.
+   feature_overrides.EnableFeature(features::kAndroidYuvOverlayEvenAlignment);
+ 
+-  // Enable ANGLE/Vulkan features.
++  // Enable ANGLE/Vulkan features on desktop/tablet hardware only.
+   // TODO (crbug.com//376280554): Enable these features with runtime checks
+   // instead.
+-  feature_overrides.EnableFeature(::features::kSkipVulkanBlocklist);
+-  feature_overrides.EnableFeature(::features::kDefaultANGLEVulkan);
+-  feature_overrides.EnableFeature(::features::kVulkanFromANGLE);
++  if (ui::GetDeviceFormFactor() != ui::DEVICE_FORM_FACTOR_PHONE) {
++    feature_overrides.EnableFeature(::features::kSkipVulkanBlocklist);
++    feature_overrides.EnableFeature(::features::kDefaultANGLEVulkan);
++    feature_overrides.EnableFeature(::features::kVulkanFromANGLE);
++  }
+   feature_overrides.EnableFeature(
+       ::features::kDefaultPassthroughCommandDecoder);
+ 
+@@ -265,8 +270,10 @@ void ChromeBrowserFieldTrials::RegisterFeatureOverrides(
+   // reloaded. This requires kLoadAllTabsAtStartup above to be enabled as well.
+   // This is not enabled elsewhere because the desktop behavior is not desirable
+   // on mobile Android.
+-  feature_overrides.EnableFeature(
+-      chrome::android::kDesktopAndroidBackgroundTabLoading);
++  if (ui::GetDeviceFormFactor() != ui::DEVICE_FORM_FACTOR_PHONE) {
++    feature_overrides.EnableFeature(
++        chrome::android::kDesktopAndroidBackgroundTabLoading);
++  }
+ 
+   // Enable the ability for extensions to override chrome pages.
+   // TODO(crbug.com/404069963): Remove flag when the feature is verified to be
+diff --git a/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/ShrinkExpandHubLayoutAnimatorProvider.java b/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/ShrinkExpandHubLayoutAnimatorProvider.java
+index 9ee6b8c..31334ee 100644
+--- a/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/ShrinkExpandHubLayoutAnimatorProvider.java
++++ b/chrome/browser/hub/internal/android/java/src/org/chromium/chrome/browser/hub/ShrinkExpandHubLayoutAnimatorProvider.java
+@@ -468,13 +468,24 @@ public class ShrinkExpandHubLayoutAnimatorProvider implements HubLayoutAnimatorP
+      * animation is finished or the animation is aborted.
+      */
+     private void resetState() {
+-        assumeNonNull(mShrinkExpandImageView);
+-        mHubContainerView.removeView(mShrinkExpandImageView);
+-        mShrinkExpandImageView.setImageBitmap(null);
++        ShrinkExpandImageView imageView = assumeNonNull(mShrinkExpandImageView);
++        imageView.setImageBitmap(null);
+         mShrinkExpandImageView = null;
+-        if (mFakeBottomControlsView != null) {
+-            mHubContainerView.removeView(mFakeBottomControlsView);
+-            mFakeBottomControlsView = null;
++        View fakeBottom = mFakeBottomControlsView;
++        mFakeBottomControlsView = null;
++        if (mHubContainerView.isInLayout()) {
++            mHubContainerView.post(
++                    () -> {
++                        mHubContainerView.removeView(imageView);
++                        if (fakeBottom != null) {
++                            mHubContainerView.removeView(fakeBottom);
++                        }
++                    });
++        } else {
++            mHubContainerView.removeView(imageView);
++            if (fakeBottom != null) {
++                mHubContainerView.removeView(fakeBottom);
++            }
+         }
+     }
+ 
+-- 
+2.39.5
+
