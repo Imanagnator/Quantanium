@@ -76,6 +76,14 @@ final class TabSwitcherDialog {
     scroll.setMinimumHeight(dp(activity, 200));
     root.addView(scroll, scrollLp);
 
+    TextView attribution = new TextView(activity);
+    attribution.setText("Quantanium \u2022 \u00a9 2026 Tamal Mitra \u2022 GPL-3.0-only");
+    attribution.setTextColor(Color.parseColor("#7D8BAE"));
+    attribution.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+    attribution.setGravity(Gravity.CENTER_HORIZONTAL);
+    attribution.setPadding(0, dp(activity, 10), 0, 0);
+    root.addView(attribution);
+
     AlertDialog dialog = new AlertDialog.Builder(activity).setView(root).create();
     Window window = dialog.getWindow();
     if (window != null) {

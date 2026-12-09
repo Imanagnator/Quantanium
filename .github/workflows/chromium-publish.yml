@@ -133,6 +133,7 @@ jobs:
             echo "| **ABI / Mode** | \`${QUANTANIUM_ARCH}\` / \`${QUANTANIUM_MODE}\` (\`${QUANTANIUM_KIND}\`) |"
             echo "| **SHA-256** | \`${SHA_HASH}\` |"
             echo "| **Build Run** | #${{ steps.find_art.outputs.run_id }} |"
+            echo "| **License & Attribution** | \`GPL-3.0-only\` — Copyright © 2026 **Tamal Mitra** (see \`LICENSE\`, \`NOTICE\`, \`CREDITS.md\`) |"
           } > ../release-notes.md
 
           echo "pin=$CHROMIUM_PIN" >> "$GITHUB_OUTPUT"

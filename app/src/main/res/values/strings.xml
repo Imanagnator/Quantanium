@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">Quantanium</string>
     <string name="engine_workspace_notice">Quantanium Browser APK is built directly from Chromium C++/Java source under engine/ via the Chromium Engine Build GitHub Actions workflow (not this Gradle container stub).</string>
+    <string name="license_attribution">Copyright © 2026 Tamal Mitra • Licensed under GNU GPL-3.0-only</string>
 </resources>

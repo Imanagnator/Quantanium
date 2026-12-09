@@ -53,7 +53,9 @@ jobs:
           bash -n engine/build.sh engine/apply.sh engine/lib.sh \
             .github/scripts/checkpoint-slot.sh .github/scripts/pack-checkpoint.sh
           python3 -m py_compile engine/refresh.py \
-            engine/tools/check_patches.py engine/tools/google_scan.py
+            engine/tools/check_patches.py engine/tools/google_scan.py \
+            engine/tools/license_audit.py
+          python3 engine/tools/license_audit.py
 
       - name: Verify all Quantanium patches against pinned Chromium tag
         shell: bash

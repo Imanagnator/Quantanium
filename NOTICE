@@ -1,10 +1,71 @@
 Quantanium
-Copyright (C) 2026 Tamal Mitra
+Copyright (C) 2026 Tamal Mitra <t.9883693046@gmail.com>
+Official Repository: https://github.com/Imanagnator/Quantanium
 
-This project is licensed under the GNU General Public License v3.0 (GPL-3.0).
-See the LICENSE file in the repository root for full terms.
+========================================================================
+LICENSE AND MANDATORY ATTRIBUTION (GPL-3.0 + SECTION 7 ADDITIONAL TERMS)
+========================================================================
 
-Architecture and CI engineering patterns in Quantanium's documentation were
-studied from open-source Chromium browser tooling, including
-aerium-browser-core (GPL-3.0) and the Chromium open-source project (BSD).
-All Quantanium branding, names, and launcher artwork belong to Tamal Mitra.
+Quantanium is licensed under the GNU General Public License, version 3.0
+only (SPDX-License-Identifier: GPL-3.0-only), supplemented by the
+permissible Additional Terms explicitly authorized under Section 7 of
+the GNU General Public License v3.0. See the LICENSE file for the full
+text of the GNU GPL v3.0.
+
+1. STRONG COPYLEFT & SOURCE CODE DISCLOSURE (GPL-3.0 Sections 4, 5, 6)
+   Anyone copying, modifying, integrating, building, or distributing
+   Quantanium source code or compiled APK/AAB binaries MUST:
+   - License the complete derivative work and all modifications under
+     GNU GPL-3.0-only; and
+   - Provide recipients with the complete Corresponding Source code and
+     build instructions—proprietary or closed-source forks are strictly
+     prohibited.
+
+2. MANDATORY AUTHOR ATTRIBUTION & NOTICE PRESERVATION (GPL-3.0 Section 7(b))
+   All copies, forks, derivative works, and compiled binary builds
+   (including Android APKs and App Bundles) MUST keep intact and visible:
+   a) All "Copyright (C) 2026 Tamal Mitra" and "SPDX-License-Identifier:
+      GPL-3.0-only" headers in every Quantanium source, script, build,
+      patch, and workflow file;
+   b) This NOTICE file, the LICENSE file, and CREDITS.md verbatim in any
+      source repository or source distribution; and
+   c) The Appropriate Legal Notices inside the compiled application UI
+      (including "Quantanium • Created by Tamal Mitra • GPL-3.0" and
+      upstream attribution in Speed Dial, the Desktop Extensions sheet,
+      and release metadata) so end users can always see original author
+      credit.
+
+3. ANTI-MISREPRESENTATION & MODIFICATION MARKING (GPL-3.0 Section 7(c))
+   Anyone modifying or redistributing Quantanium MUST prominently mark
+   all modified files and release notes stating their own identity and
+   the date of modification, and MUST NOT misrepresent a fork or
+   modified build as the original work of Tamal Mitra or an official
+   Quantanium release.
+
+4. NO ENDORSEMENT OR PUBLICITY RIGHTS (GPL-3.0 Section 7(d))
+   The name of Tamal Mitra or Quantanium may NOT be used to endorse or
+   promote products derived from this software without prior written
+   permission.
+
+5. TRADEMARK & BRAND RESERVATION (GPL-3.0 Section 7(e))
+   This license does NOT grant permission to use the trade names,
+   trademarks, service marks, logos, launcher artwork, or Android
+   application IDs of Quantanium ("Quantanium", "Quantanium Browser",
+   "com.quantanium.browser", "com.quantanium.browser.debug"). Third-party
+   forks MUST choose distinct branding, icons, and application IDs
+   while preserving Tamal Mitra's copyright and attribution notices.
+
+6. AUTOMATIC TERMINATION (GPL-3.0 Section 8)
+   Any redistribution that removes, hides, falsifies, or strips the
+   above notices or fails to provide Corresponding Source automatically
+   terminates all license rights under GNU GPL-3.0 Section 8.
+
+========================================================================
+UPSTREAM ACKNOWLEDGMENTS
+========================================================================
+- Architecture and CI engineering patterns in Quantanium's documentation
+  were studied from open-source Chromium browser tooling, including
+  aerium-browser-core (GPL-3.0) and the Chromium open-source project
+  (BSD-3-Clause).
+- All Quantanium original code, patches, UI, CI pipelines, branding,
+  names, and launcher artwork are Copyright (C) 2026 Tamal Mitra.

@@ -174,6 +174,14 @@ final class QuickJumpDialog {
     root.addView(row1);
     root.addView(row2);
 
+    TextView attribution = new TextView(activity);
+    attribution.setText("Quantanium \u2022 \u00a9 2026 Tamal Mitra \u2022 GPL-3.0-only");
+    attribution.setTextColor(Color.parseColor("#7D8BAE"));
+    attribution.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+    attribution.setGravity(Gravity.CENTER_HORIZONTAL);
+    attribution.setPadding(0, dp(activity, 12), 0, 0);
+    root.addView(attribution);
+
     dialog.show();
   }
 

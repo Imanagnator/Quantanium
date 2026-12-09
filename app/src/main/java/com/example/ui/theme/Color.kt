@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Tamal Mitra
+// SPDX-License-Identifier: GPL-3.0-only
+
 package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 Tamal Mitra
+// SPDX-License-Identifier: GPL-3.0-only
+
 package com.example
 
 import android.os.Bundle
@@ -70,6 +73,11 @@ private fun QuantaniumEnginePlaceholder() {
             text = stringResource(R.string.engine_workspace_notice),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          Text(
+            text = stringResource(R.string.license_attribution),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.primary,
           )
         }
       }
