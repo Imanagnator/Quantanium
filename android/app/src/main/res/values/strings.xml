@@ -198,6 +198,9 @@
     <string name="open_in_engine">Open in engine</string>
     <string name="opened_in_engine">Opened in Quantanium engine</string>
     <string name="engine_launch_failed">Quantanium engine could not open this page</string>
+    <string name="engine_mode_toggle">Engine mode</string>
+    <string name="engine_mode_on">Engine mode on: navigations go to the engine</string>
+    <string name="engine_mode_off">Engine mode off: the shell renders tabs itself</string>
     <string name="privacy">Privacy</string>
     <string name="privacy_line">Quantanium sends zero telemetry. No analytics, no tracking, no data collection. Search suggestions and filter updates are opt-in and off by default.</string>
     <string name="licenses">Open-source licenses</string>

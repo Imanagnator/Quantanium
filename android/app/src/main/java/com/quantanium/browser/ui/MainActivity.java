@@ -1100,6 +1100,18 @@ public class MainActivity extends AppCompatActivity implements Tab.Host {
                 UiUtils.tintCompound(m.toggleDesktop, t.desktop ? getColor(R.color.brand_primary) : getColor(R.color.text_sub));
             }
         });
+        // Engine mode tile: only shown when an engine build is actually installed.
+        // Tapping flips the same pref the Settings switch uses, so both surfaces
+        // always agree; navigations honour the new mode immediately (engineNavigate).
+        EngineLink.Info engineHere = EngineLink.detect(this);
+        m.toggleEngineMode.setVisibility(engineHere == null ? View.GONE : View.VISIBLE);
+        UiUtils.tintCompound(m.toggleEngineMode, prefs.engineMode() ? getColor(R.color.brand_primary) : getColor(R.color.text_sub));
+        m.toggleEngineMode.setOnClickListener(v -> {
+            boolean on = !prefs.engineMode();
+            prefs.setEngineMode(on);
+            UiUtils.tintCompound(m.toggleEngineMode, on ? getColor(R.color.brand_primary) : getColor(R.color.text_sub));
+            UiUtils.toast(this, getString(on ? R.string.engine_mode_on : R.string.engine_mode_off));
+        });
         m.toggleTextsize.setOnClickListener(v -> {
             d.dismiss();
             showZoomDialog();

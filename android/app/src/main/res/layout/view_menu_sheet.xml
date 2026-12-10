@@ -79,6 +79,12 @@
                 style="@style/MenuItem"
                 android:drawableTop="@drawable/ic_doc"
                 android:text="@string/save_mhtml" />
+
+            <TextView
+                android:id="@+id/toggle_engine_mode"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_menu_q"
+                android:text="@string/engine_mode_toggle" />
         </GridLayout>
 
         <TextView
