@@ -1,7 +1,11 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+
 name: Quantanium UI Build
 
 # Builds the Quantanium browser UI app (Android, WebView rendering stage).
-# Free tier friendly: single job, no caching of SDK beyond the runner image.
+# Free tier friendly: single job; the GitHub runner image already ships the
+# Android SDK, so we only verify/refresh the packages AGP needs.
 
 on:
   workflow_dispatch:
@@ -10,6 +14,9 @@ on:
     paths:
       - 'android/**'
       - '.github/workflows/quantanium-ui.yml'
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -24,8 +31,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Verify Android SDK packages (preinstalled on runner)
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --list_installed
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
