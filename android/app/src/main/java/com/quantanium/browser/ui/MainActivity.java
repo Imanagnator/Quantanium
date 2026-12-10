@@ -49,6 +49,7 @@ import com.quantanium.browser.App;
 import com.quantanium.browser.R;
 import com.quantanium.browser.core.AdblockEngine;
 import com.quantanium.browser.core.DownloadHelper;
+import com.quantanium.browser.core.EngineLink;
 import com.quantanium.browser.core.OmniboxUtils;
 import com.quantanium.browser.core.Tab;
 import com.quantanium.browser.core.TabManager;
@@ -574,6 +575,36 @@ public class MainActivity extends AppCompatActivity implements Tab.Host {
 
     // ---- omnibox / suggestions ----
 
+    /** Hands a navigation to the installed Quantanium engine when engine mode is
+     *  on; returns false when the shell must render it itself. */
+    private boolean engineNavigate(String url) {
+        if (url == null || !prefs.engineMode()) return false;
+        return handOffToEngine(url);
+    }
+
+    /** Explicit engine hand-off (menu action bypasses the mode switch); falls
+     *  back with honest feedback when no engine is installed or it cannot
+     *  resolve the URL. */
+    private boolean handOffToEngine(String url) {
+        EngineLink.Info engine = EngineLink.detect(this);
+        if (engine == null) {
+            UiUtils.toast(this, getString(R.string.engine_not_installed));
+            return false;
+        }
+        if (!EngineLink.resolves(this, engine, url)) {
+            UiUtils.toast(this, getString(R.string.engine_launch_failed));
+            return false;
+        }
+        try {
+            startActivity(EngineLink.openUrl(engine, url));
+            UiUtils.toast(this, getString(R.string.opened_in_engine));
+            return true;
+        } catch (Exception e) {
+            UiUtils.toast(this, getString(R.string.engine_launch_failed));
+            return false;
+        }
+    }
+
     private void commitText(String raw) {
         String url = OmniboxUtils.normalize(raw, prefs.engine());
         if (url == null) return;
@@ -581,6 +612,12 @@ public class MainActivity extends AppCompatActivity implements Tab.Host {
     }
 
     private void commitUrl(String url) {
+        if (engineNavigate(url)) {
+            b.omniboxEdit.clearFocus();
+            hideKeyboard();
+            b.suggestionsList.setVisibility(View.GONE);
+            return;
+        }
         Tab t = mgr.getActive();
         if (t == null) t = mgr.create(this, false, url);
         t.navigate(this, url);
@@ -852,6 +889,7 @@ public class MainActivity extends AppCompatActivity implements Tab.Host {
 
     @Override
     public void onNewWindow(Tab tab, String url) {
+        if (engineNavigate(url)) return;
         Tab nt = mgr.create(this, tab.isPrivate, null);
         nt.navigate(this, url);
         showTab(nt);
@@ -1124,6 +1162,13 @@ public class MainActivity extends AppCompatActivity implements Tab.Host {
             d.dismiss();
             printPage();
         });
+        m.actEngine.setOnClickListener(v -> {
+            d.dismiss();
+            Tab et = mgr.getActive();
+            if (et != null && et.hasContent()) {
+                handOffToEngine(et.url);
+            }
+        });
         m.actExport.setOnClickListener(v -> {
             d.dismiss();
             exportBookmarks();
@@ -1378,6 +1423,7 @@ public class MainActivity extends AppCompatActivity implements Tab.Host {
             if (text != null && OmniboxUtils.isProbablyUrl(text)) url = text.trim();
         }
         if (url != null && !url.isEmpty()) {
+            if (engineNavigate(url)) return;
             Tab t = mgr.create(this, false, null);
             t.navigate(this, url);
             showTab(t);

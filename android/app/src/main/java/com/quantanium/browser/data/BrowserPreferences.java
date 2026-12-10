@@ -5,12 +5,19 @@ import android.content.SharedPreferences;
 
 /** Typed wrapper around Quantanium's on-device settings. Zero telemetry: nothing leaves the device. */
 public final class BrowserPreferences {
-    private static final String FILE = "quantanium_prefs";
+    public static final String FILE = "quantanium_prefs";
 
     private final SharedPreferences sp;
 
     public BrowserPreferences(Context c) {
-        sp = c.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        sp = store(c);
+    }
+
+    /** Raw settings file handle. Shared with androidx.preference via
+     *  SettingsActivity.AppPrefStore so the preference UI and this wrapper
+     *  always read and write the same on-device store. */
+    public static SharedPreferences store(Context c) {
+        return c.getApplicationContext().getSharedPreferences(FILE, Context.MODE_PRIVATE);
     }
 
     public String theme() { return sp.getString("pref_theme", "system"); }
@@ -23,6 +30,11 @@ public final class BrowserPreferences {
     public boolean autoHide() { return sp.getBoolean("pref_autohide", true); }
     public boolean pullRefresh() { return sp.getBoolean("pref_pull_refresh", true); }
     public String galleryLayout() { return sp.getString("gallery_layout", "grid"); }
+
+    /** True when navigations should be handed off to the installed Quantanium
+     *  engine (full Chromium) instead of rendering in the built-in WebView. */
+    public boolean engineMode() { return sp.getBoolean("pref_engine_mode", false); }
+    public void setEngineMode(boolean v) { sp.edit().putBoolean("pref_engine_mode", v).apply(); }
 
     public int zoom() {
         try {

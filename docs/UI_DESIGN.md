@@ -1,8 +1,9 @@
 # Quantanium UI Design (Opera-inspired, original implementation)
 
-Version 1.0 - the browser shell phase. Engine = Android WebView today; the compiled
-Quantanium Chromium 159.0.8154.58 library plugs in behind the same `Tab`/`TabManager`
-seam in the next phase.
+Version 1.1 - the browser shell phase with live engine hand-off. The shell renders
+with Android WebView today; when the compiled Quantanium Chromium 159.0.8154.58
+engine APK is installed on the same device, navigations can be handed off to it
+through `core/EngineLink` behind the same `Tab`/`TabManager` seam.
 
 ## Research: what Opera for Android does (sources consulted)
 
@@ -50,8 +51,13 @@ MainActivity (UI orchestration, Tab.Host callbacks)
    |
 TabManager  -- normal/private lists, active tab, LRU suspend (max 6 live WebViews),
    |            recently closed, session persistence (JSON, normal tabs only)
-Tab         -- THE ENGINE SEAM: owns the WebView (today) or engine tab (tomorrow);
+Tab         -- THE ENGINE SEAM: owns the WebView (in-shell rendering);
    |            navigation, UA/zoom/night settings, adblock interception, blob bridge
+EngineLink  -- engine APK detection (com.quantanium.browser.debug side-by-side,
+   |            com.quantanium.browser release slot) and ACTION_VIEW hand-off;
+   |            commitUrl/onNewWindow/handleIntent route through it when the
+   |            "Open new tabs in the engine" setting is on, plus an explicit
+   |            "Open in engine" O-menu action that bypasses the switch
 DownloadHelper / AdblockEngine / HistoryStore / BookmarkStore / SpeedDialStore
 ```
 
@@ -62,10 +68,17 @@ implementation for the Quantanium engine embedder touches exactly one class.
 ## Honest constraints (unchanged from the spec, Section 0.2)
 
 1. **Desktop Chrome extensions cannot run on Android WebView.** WebView is a reduced
-   process model with no extension subsystem. Extension support requires the engine
-   phase: compiling `//extensions` + `//chrome/browser/extensions` for Android inside
-   the Quantanium Chromium tree and exposing them behind the Java bridge. That phase
-   is planned, costed (weeks, not turns) and intentionally not faked in this build.
+   process model with no extension subsystem. That is why the engine exists: the
+   Quantanium Chromium fork compiles `//extensions` + `//chrome/browser/extensions`
+   for Android and ships as an APK (debug id `com.quantanium.browser.debug`, release
+   id `com.quantanium.browser`). While that APK is installed, the shell routes
+   navigations to it (`EngineLink`), and the engine renders with the desktop
+   Chromium stack, its extension subsystem and the Quantanium dock injected into
+   its own UI (`engine/ui/QuantaniumUiProvider`). What cross-APK integration can
+   NOT do: call the engine's in-process `QuantaniumCore` bridge (it lives inside
+   the engine's process), share cookies/history with engine tabs, or load the
+   Chromium library into the shell's process - a joint embedder build would be
+   required for that, and it is honestly out of scope here.
 2. Private-tab cookie isolation is limited by the platform WebView (one cookie store
    per app). Quantanium does what is possible: no history, no persistence, blocked
    third-party cookies, session-cookie wipe on private exit.

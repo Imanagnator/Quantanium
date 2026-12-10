@@ -119,13 +119,14 @@ public final class SpeedDialAdapter extends RecyclerView.Adapter<SpeedDialAdapte
         private Favicons() { }
 
         static void load(Context ctx, String url, ImageView iv, TextView fallback) {
-            String host;
+            String resolvedHost;
             try {
-                host = android.net.Uri.parse(url).getHost();
+                resolvedHost = android.net.Uri.parse(url).getHost();
             } catch (Exception e) {
-                host = null;
+                resolvedHost = null;
             }
-            if (host == null) return;
+            if (resolvedHost == null) return;
+            final String host = resolvedHost;
             iv.setTag(url);
             File dir = new File(ctx.getCacheDir(), "favicons");
             File f = new File(dir, Integer.toHexString(host.hashCode()) + ".png");

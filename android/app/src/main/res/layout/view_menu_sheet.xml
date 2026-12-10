@@ -155,6 +155,11 @@
                 style="@style/MenuItem"
                 android:drawableTop="@drawable/ic_print"
                 android:text="@string/print" />
+            <TextView
+                android:id="@+id/act_engine"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_globe"
+                android:text="@string/open_in_engine" />
 
             <TextView
                 android:id="@+id/act_export"

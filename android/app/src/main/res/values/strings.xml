@@ -188,7 +188,16 @@
     <string name="about">About</string>
     <string name="version">Version</string>
     <string name="engine">Engine</string>
-    <string name="engine_line">Quantanium Chromium 159.0.8154.58 (engine library integration in progress; this build renders with Android WebView)</string>
+    <string name="engine_line">The shell renders tabs with Android WebView. The full Quantanium Chromium 159.0.8154.58 engine ships as a separate APK (com.quantanium.browser.debug, installs side by side); detect it and route tabs to it in the Quantanium engine section.</string>
+    <string name="pref_section_engine">Quantanium engine</string>
+    <string name="engine_detect_title">Engine build on this device</string>
+    <string name="engine_not_installed">Not installed. Build or download the Quantanium engine APK (com.quantanium.browser.debug) and install it on this device to enable full-Chromium rendering.</string>
+    <string name="engine_installed_fmt">Installed: %1$s</string>
+    <string name="engine_mode_title">Open new tabs in the engine</string>
+    <string name="engine_mode_desc">Hand omnibox, link and Speed Dial navigations to the installed Quantanium engine (full Chromium with desktop extensions) instead of the built-in WebView renderer.</string>
+    <string name="open_in_engine">Open in engine</string>
+    <string name="opened_in_engine">Opened in Quantanium engine</string>
+    <string name="engine_launch_failed">Quantanium engine could not open this page</string>
     <string name="privacy">Privacy</string>
     <string name="privacy_line">Quantanium sends zero telemetry. No analytics, no tracking, no data collection. Search suggestions and filter updates are opt-in and off by default.</string>
     <string name="licenses">Open-source licenses</string>
