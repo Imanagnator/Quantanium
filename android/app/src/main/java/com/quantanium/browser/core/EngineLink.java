@@ -68,7 +68,9 @@ public final class EngineLink {
         try {
             PackageInfo pi = pm.getPackageInfo(pkg, 0);
             if (pi == null) return null;
-            long code = App.isAtLeast(28) ? pi.longVersionCode : pi.versionCode;
+            // PackageInfo.longVersionCode is a @hide runtime field; the public
+            // SDK surface only exposes getLongVersionCode() (API 28+).
+            long code = App.isAtLeast(28) ? pi.getLongVersionCode() : pi.versionCode;
             return new Info(pkg, pi.versionName == null ? "" : pi.versionName, code, debugSlot);
         } catch (PackageManager.NameNotFoundException e) {
             return null;
