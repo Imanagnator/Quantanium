@@ -18,6 +18,7 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 
+import com.quantanium.browser.App;
 import com.quantanium.browser.R;
 import com.quantanium.browser.databinding.ActivityMediaBinding;
 
@@ -97,7 +98,7 @@ public class MediaViewerActivity extends AppCompatActivity implements
         player.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                .build(), true);
+                .build());
         controller = new android.widget.MediaController(this);
         controller.setMediaPlayer(this);
         controller.setAnchorView(b.videoSurface);
@@ -144,7 +145,7 @@ public class MediaViewerActivity extends AppCompatActivity implements
         player.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                .build(), true);
+                .build());
         try {
             player.setDataSource(this, UriCompat.parse(uri));
         } catch (Exception e) {

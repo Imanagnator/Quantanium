@@ -49,6 +49,11 @@ public final class SuggestionAdapter extends RecyclerView.Adapter<RecyclerView.V
         notifyDataSetChanged();
     }
 
+    @Override
+    public int getItemCount() {
+        return items.size();
+    }
+
     public int rowCount() {
         return items.size();
     }

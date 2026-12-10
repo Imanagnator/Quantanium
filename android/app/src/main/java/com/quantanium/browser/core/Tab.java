@@ -141,6 +141,9 @@ public final class Tab {
         webView.addJavascriptInterface(new BlobBridge(this), "QuantaniumBlob");
         webView.setWebViewClient(buildClient());
         webView.setWebChromeClient(buildChrome());
+        webView.setFindListener((activeMatchOrdinal, numberOfMatches, isDoneCounting) -> {
+            if (host != null) host.onFindResults(Tab.this, activeMatchOrdinal, numberOfMatches);
+        });
 
         if (savedState != null) {
             webView.restoreState(savedState);
@@ -340,12 +343,6 @@ public final class Tab {
                 if (host != null) host.onCrashed(Tab.this);
                 return true;
             }
-
-            @Override
-            public void onReceivedIcon(WebView view, Bitmap icon) {
-                favicon = icon;
-                if (host != null) host.onIcon(Tab.this, icon);
-            }
         };
     }
 
@@ -361,6 +358,12 @@ public final class Tab {
             public void onReceivedTitle(WebView view, String t) {
                 title = t == null ? "" : t;
                 if (host != null) host.onTitleChanged(Tab.this, title);
+            }
+
+            @Override
+            public void onReceivedIcon(WebView view, Bitmap icon) {
+                favicon = icon;
+                if (host != null) host.onIcon(Tab.this, icon);
             }
 
             @Override
@@ -420,10 +423,6 @@ public final class Tab {
                 return false;
             }
 
-            @Override
-            public void onFindResultReceived(int activeMatchOrdinal, int numberOfMatches, boolean isDoneCounting) {
-                if (host != null) host.onFindResults(Tab.this, activeMatchOrdinal, numberOfMatches);
-            }
         };
     }
 
