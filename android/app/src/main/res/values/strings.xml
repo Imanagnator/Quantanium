@@ -1,0 +1,222 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Quantanium</string>
+    <string name="start_page_title">Quantanium</string>
+    <string name="start_page_tagline">Fast, private, extension-ready browsing</string>
+    <string name="address_hint">Search or type URL</string>
+    <string name="menu_title">Quantanium menu</string>
+    <string name="quick_actions">Quick toggles</string>
+    <string name="more_actions">Actions</string>
+
+    <!-- Navigation -->
+    <string name="back">Back</string>
+    <string name="forward">Forward</string>
+    <string name="reload">Reload</string>
+    <string name="stop_loading">Stop loading</string>
+    <string name="home">Home</string>
+
+    <!-- Actions -->
+    <string name="new_tab">New tab</string>
+    <string name="new_private_tab">New private tab</string>
+    <string name="bookmarks">Bookmarks</string>
+    <string name="history">History</string>
+    <string name="downloads">Downloads</string>
+    <string name="settings">Settings</string>
+    <string name="find_in_page">Find in page</string>
+    <string name="desktop_site">Desktop site</string>
+    <string name="night_mode">Night mode</string>
+    <string name="text_size">Text size</string>
+    <string name="share">Share</string>
+    <string name="copy_link">Copy link</string>
+    <string name="add_bookmark">Add bookmark</string>
+    <string name="remove_bookmark">Remove bookmark</string>
+    <string name="site_info">Site info</string>
+    <string name="save_mhtml">Save page (MHTML)</string>
+    <string name="print">Print</string>
+    <string name="export_bookmarks">Export bookmarks</string>
+    <string name="exit">Exit</string>
+    <string name="close_all_tabs">Close all tabs</string>
+    <string name="recently_closed">Recently closed</string>
+    <string name="open_in_new_tab">Open in new tab</string>
+    <string name="open_with">Open with</string>
+    <string name="play_in_quantanium">Play in Quantanium</string>
+    <string name="paste_go">Paste and go</string>
+
+    <!-- Tab gallery -->
+    <string name="tab_gallery">Tab gallery</string>
+    <string name="tabs_count_fmt">%1$d tabs</string>
+    <string name="normal_tabs">Normal</string>
+    <string name="private_tabs">Private</string>
+    <string name="search_tabs">Search tabs</string>
+    <string name="layout_grid">Grid layout</string>
+    <string name="layout_list">List layout</string>
+    <string name="close_tab">Close tab</string>
+    <string name="tab_closed">Tab closed</string>
+    <string name="undo">Undo</string>
+    <string name="restore">Restore</string>
+    <string name="private_mode_notice">Private tabs do not save history. Session cookies are cleared when the last private tab closes.</string>
+    <string name="crash_notice">This page crashed. Reload to continue.</string>
+    <string name="reload_page">Reload page</string>
+
+    <!-- Omnibox / suggestions -->
+    <string name="search_for_fmt">Search for \u201C%1$s\u201D</string>
+    <string name="paste_link_fmt">Paste and go: %1$s</string>
+    <string name="suggestion_history">History</string>
+    <string name="suggestion_bookmark">Bookmark</string>
+    <string name="copy_done">Link copied</string>
+    <string name="added_bookmark">Bookmark added</string>
+    <string name="removed_bookmark">Bookmark removed</string>
+
+    <!-- Find in page -->
+    <string name="find_placeholder">Find in page</string>
+    <string name="find_count_fmt">%1$d/%2$d</string>
+    <string name="find_prev">Previous match</string>
+    <string name="find_next">Next match</string>
+    <string name="find_close">Close find bar</string>
+    <string name="no_matches">No matches</string>
+
+    <!-- Start page / speed dial -->
+    <string name="speed_dial">Speed dial</string>
+    <string name="add_speed_dial">Add shortcut</string>
+    <string name="edit_speed_dial">Edit shortcut</string>
+    <string name="remove_speed_dial">Remove shortcut</string>
+    <string name="name">Name</string>
+    <string name="url">URL</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+    <string name="edit">Edit</string>
+    <string name="open">Open</string>
+
+    <!-- Errors / state -->
+    <string name="error_page_title">Can\u2019t open this page</string>
+    <string name="error_page_desc">Check your connection and try again. The address may also be wrong or temporarily down.</string>
+    <string name="retry">Retry</string>
+    <string name="loading">Loading\u2026</string>
+    <string name="press_back_again">Press back again to exit</string>
+
+    <!-- Downloads -->
+    <string name="download_started">Download started</string>
+    <string name="download_failed">Download failed</string>
+    <string name="download_permission_needed">Storage permission is needed to save downloads</string>
+    <string name="download_by_url">Download from URL</string>
+    <string name="download_url_hint">Paste a link to download</string>
+    <string name="delete_download_confirm">Delete this download?</string>
+    <string name="re_download">Re-download</string>
+    <string name="downloads_empty">No downloads yet</string>
+    <string name="status_downloading">Downloading</string>
+    <string name="status_paused">Paused</string>
+    <string name="status_pending">Pending</string>
+    <string name="status_complete">Complete</string>
+    <string name="status_failed">Failed</string>
+    <string name="size_mb_fmt">%1$s MB</string>
+    <string name="blob_saved">Saved to Downloads</string>
+    <string name="blob_saved_app_dir">Saved to Quantanium app folder</string>
+    <string name="blob_failed">Could not save this download</string>
+    <string name="install_external_confirm">This file is an Android app (.apk). Scan it for malware before installing. Open anyway?</string>
+    <string name="file_saved_fmt">Saved: %1$s</string>
+    <string name="print_failed">Could not print this page</string>
+    <string name="mhtml_failed">Could not save this page</string>
+
+    <!-- Media player -->
+    <string name="pip">Picture-in-picture</string>
+    <string name="speed">Playback speed</string>
+    <string name="media_error">Cannot play this file</string>
+
+    <!-- Site info / permissions -->
+    <string name="site_secure">Connection is secure (HTTPS)</string>
+    <string name="site_insecure">Connection is not secure (HTTP)</string>
+    <string name="clear_site_cookies">Clear this site\u2019s cookies</string>
+    <string name="cookies_cleared">Site cookies cleared</string>
+    <string name="select_file">Select a file</string>
+    <string name="location_prompt_fmt">Allow %1$s to use your location?</string>
+    <string name="media_prompt_fmt">Allow %1$s to access your %2$s?</string>
+    <string name="resource_camera">camera</string>
+    <string name="resource_microphone">microphone</string>
+    <string name="allow">Allow</string>
+    <string name="deny">Deny</string>
+    <string name="remember_site">Remember for this site</string>
+
+    <!-- History -->
+    <string name="search_history">Search history</string>
+    <string name="clear_history">Clear browsing history</string>
+    <string name="clear_history_confirm">Delete the entire browsing history?</string>
+    <string name="history_empty">No history yet</string>
+
+    <!-- Bookmarks -->
+    <string name="search_bookmarks">Search bookmarks</string>
+    <string name="bookmarks_empty">No bookmarks yet</string>
+    <string name="edit_bookmark">Edit bookmark</string>
+    <string name="delete_bookmark_confirm">Delete this bookmark?</string>
+    <string name="export_done_fmt">Bookmarks exported: %1$s</string>
+    <string name="export_failed">Could not export bookmarks</string>
+
+    <!-- Settings -->
+    <string name="pref_section_appearance">Appearance</string>
+    <string name="pref_section_search">Search</string>
+    <string name="pref_section_privacy">Privacy and security</string>
+    <string name="pref_section_browsing">Browsing</string>
+    <string name="theme">Theme</string>
+    <string name="theme_system">Follow system</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_amoled">AMOLED black</string>
+    <string name="web_night_mode">Darken web pages</string>
+    <string name="web_night_desc">Force dark colors on websites when the app theme is dark</string>
+    <string name="search_engine">Search engine</string>
+    <string name="search_suggestions">Search suggestions</string>
+    <string name="search_suggestions_desc">Fetch suggestions from DuckDuckGo while typing (uses network, off by default)</string>
+    <string name="adblock_on">Ad and tracker blocker</string>
+    <string name="adblock_desc">Block known ad and tracker domains. Update the filter list from the community hosts file.</string>
+    <string name="update_filter_lists">Update filter lists</string>
+    <string name="update_filter_lists_desc">Tap to fetch the latest blocklist</string>
+    <string name="updating_filters">Updating filter lists\u2026</string>
+    <string name="filters_updated_fmt">Updated: %1$d domains</string>
+    <string name="filters_update_failed">Filter update failed. Check your connection.</string>
+    <string name="blocked_count_fmt">Ads and trackers blocked: %1$d</string>
+    <string name="https_upgrade">HTTPS-only mode</string>
+    <string name="https_upgrade_desc">Upgrade http:// addresses to https://. Some HTTP-only sites will fail while this is on.</string>
+    <string name="desktop_by_default">Load desktop site by default</string>
+    <string name="text_zoom">Text size on pages</string>
+    <string name="auto_hide_bar">Hide toolbar while scrolling</string>
+    <string name="auto_hide_desc">The bottom bar slides away when you scroll down and returns when you scroll up</string>
+    <string name="pull_to_refresh">Pull down to refresh</string>
+    <string name="pull_refresh_desc">Pull the top of a page to reload it</string>
+    <string name="clear_cookies">Clear cookies and site data</string>
+    <string name="clear_cache">Clear cached files</string>
+    <string name="data_cleared">Browsing data cleared</string>
+    <string name="about">About</string>
+    <string name="version">Version</string>
+    <string name="engine">Engine</string>
+    <string name="engine_line">Quantanium Chromium 159.0.8154.58 (engine library integration in progress; this build renders with Android WebView)</string>
+    <string name="privacy">Privacy</string>
+    <string name="privacy_line">Quantanium sends zero telemetry. No analytics, no tracking, no data collection. Search suggestions and filter updates are opt-in and off by default.</string>
+    <string name="licenses">Open-source licenses</string>
+    <string name="licenses_text">Quantanium UI uses Apache-2.0 licensed open-source software: AndroidX (appcompat, recyclerview, webkit, preference), Material Components for Android, and com.google.android.material. Filter lists are assembled from the MIT-licensed StevenBlack hosts project. Chromium is BSD-style licensed; the full third-party notices ship with the Quantanium engine.</string>
+
+    <!-- Accessibility -->
+    <string name="cd_back">Go back</string>
+    <string name="cd_forward">Go forward</string>
+    <string name="cd_reload">Reload page</string>
+    <string name="cd_tabs">Open tab gallery</string>
+    <string name="cd_menu">Open menu</string>
+    <string name="cd_security">Connection security</string>
+    <string name="cd_close_tab">Close this tab</string>
+    <string name="cd_new_tab">New tab</string>
+    <string name="cd_new_private_tab">New private tab</string>
+    <string name="cd_close_all">Close all tabs</string>
+    <string name="cd_layout_toggle">Switch tab layout</string>
+    <string name="cd_gallery_search">Search open tabs</string>
+    <string name="cd_tab_preview">Tab preview</string>
+    <string name="cd_speed_dial_icon">Shortcut icon</string>
+    <string name="cd_download_icon">Download file icon</string>
+    <string name="cd_find_prev">Previous match</string>
+    <string name="cd_find_next">Next match</string>
+    <string name="cd_find_close">Close find bar</string>
+    <string name="search">Search</string>
+    <string name="cd_search">Search</string>
+    <string name="cd_play">Play</string>
+    <string name="cd_pause">Pause</string>
+    <string name="cd_gallery_close">Close tab gallery</string>
+    <string name="cd_add_url_download">Download from URL</string>
+</resources>

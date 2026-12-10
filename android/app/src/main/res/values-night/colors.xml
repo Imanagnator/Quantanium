@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Quantanium brand tokens (dark). -->
+    <color name="bg">#0E0F13</color>
+    <color name="surface">#1A1C22</color>
+    <color name="surface_alt">#232630</color>
+    <color name="omnibox_bg">#232630</color>
+    <color name="omnibox_stroke">#2A2D38</color>
+    <color name="divider">#2A2D38</color>
+    <color name="text_main">#F2F3F7</color>
+    <color name="text_sub">#A3A8B8</color>
+</resources>

@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?android:attr/colorBackground"
+    android:overScrollMode="never">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="24dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/menu_title"
+            android:textColor="@color/text_main"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/blocked_caption"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textColor="@color/text_sub"
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="@string/quick_actions"
+            android:textColor="@color/text_sub"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <GridLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:columnCount="3"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/toggle_adblock"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_shield"
+                android:text="@string/adblock_on" />
+
+            <TextView
+                android:id="@+id/toggle_night"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_night"
+                android:text="@string/night_mode" />
+
+            <TextView
+                android:id="@+id/toggle_desktop"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_desktop"
+                android:text="@string/desktop_site" />
+
+            <TextView
+                android:id="@+id/toggle_textsize"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_textsize"
+                android:text="@string/text_size" />
+
+            <TextView
+                android:id="@+id/toggle_find"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_search"
+                android:text="@string/find_in_page" />
+
+            <TextView
+                android:id="@+id/toggle_save"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_doc"
+                android:text="@string/save_mhtml" />
+        </GridLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="@string/more_actions"
+            android:textColor="@color/text_sub"
+            android:textSize="12sp"
+            android:textStyle="bold" />
+
+        <GridLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:columnCount="3"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/act_new_tab"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_add"
+                android:text="@string/new_tab" />
+
+            <TextView
+                android:id="@+id/act_private"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_private"
+                android:text="@string/new_private_tab" />
+
+            <TextView
+                android:id="@+id/act_bookmarks"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_star"
+                android:text="@string/bookmarks" />
+
+            <TextView
+                android:id="@+id/act_history"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_history"
+                android:text="@string/history" />
+
+            <TextView
+                android:id="@+id/act_downloads"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_download"
+                android:text="@string/downloads" />
+
+            <TextView
+                android:id="@+id/act_share"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_share"
+                android:text="@string/share" />
+
+            <TextView
+                android:id="@+id/act_copy"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_link"
+                android:text="@string/copy_link" />
+
+            <TextView
+                android:id="@+id/act_add_bm"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_star_outline"
+                android:text="@string/add_bookmark" />
+
+            <TextView
+                android:id="@+id/act_site"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_lock"
+                android:text="@string/site_info" />
+
+            <TextView
+                android:id="@+id/act_print"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_print"
+                android:text="@string/print" />
+
+            <TextView
+                android:id="@+id/act_export"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_open_in"
+                android:text="@string/export_bookmarks" />
+
+            <TextView
+                android:id="@+id/act_settings"
+                style="@style/MenuItem"
+                android:drawableTop="@drawable/ic_settings"
+                android:text="@string/settings" />
+        </GridLayout>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/act_exit"
+            style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/exit" />
+    </LinearLayout>
+</ScrollView>

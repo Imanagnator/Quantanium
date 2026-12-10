@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory app:title="@string/pref_section_appearance">
+        <ListPreference
+            app:defaultValue="system"
+            app:entries="@array/pref_theme_entries"
+            app:entryValues="@array/pref_theme_values"
+            app:key="pref_theme"
+            app:title="@string/theme"
+            app:useSimpleSummaryProvider="true" />
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="pref_web_night"
+            app:summary="@string/web_night_desc"
+            app:title="@string/web_night_mode" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/pref_section_search">
+        <ListPreference
+            app:defaultValue="duckduckgo"
+            app:entries="@array/pref_engine_entries"
+            app:entryValues="@array/pref_engine_values"
+            app:key="pref_engine"
+            app:title="@string/search_engine"
+            app:useSimpleSummaryProvider="true" />
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="pref_suggestions"
+            app:summary="@string/search_suggestions_desc"
+            app:title="@string/search_suggestions" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/pref_section_privacy">
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="pref_adblock"
+            app:summary="@string/adblock_desc"
+            app:title="@string/adblock_on" />
+        <Preference
+            app:key="pref_update_filters"
+            app:title="@string/update_filter_lists"
+            app:summary="@string/update_filter_lists_desc" />
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="pref_https_upgrade"
+            app:summary="@string/https_upgrade_desc"
+            app:title="@string/https_upgrade" />
+        <Preference
+            app:key="pref_clear_history"
+            app:title="@string/clear_history" />
+        <Preference
+            app:key="pref_clear_cookies"
+            app:title="@string/clear_cookies" />
+        <Preference
+            app:key="pref_clear_cache"
+            app:title="@string/clear_cache" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/pref_section_browsing">
+        <SwitchPreferenceCompat
+            app:defaultValue="false"
+            app:key="pref_desktop_default"
+            app:title="@string/desktop_by_default" />
+        <ListPreference
+            app:defaultValue="100"
+            app:entries="@array/pref_zoom_entries"
+            app:entryValues="@array/pref_zoom_values"
+            app:key="pref_zoom"
+            app:title="@string/text_zoom"
+            app:useSimpleSummaryProvider="true" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="pref_autohide"
+            app:summary="@string/auto_hide_desc"
+            app:title="@string/auto_hide_bar" />
+        <SwitchPreferenceCompat
+            app:defaultValue="true"
+            app:key="pref_pull_refresh"
+            app:summary="@string/pull_refresh_desc"
+            app:title="@string/pull_to_refresh" />
+    </PreferenceCategory>
+
+    <PreferenceCategory app:title="@string/about">
+        <Preference
+            app:key="pref_version"
+            app:title="@string/version" />
+        <Preference
+            app:key="pref_engine"
+            app:summary="@string/engine_line"
+            app:title="@string/engine" />
+        <Preference
+            app:key="pref_privacy"
+            app:summary="@string/privacy_line"
+            app:title="@string/privacy" />
+        <Preference
+            app:key="pref_licenses"
+            app:title="@string/licenses" />
+    </PreferenceCategory>
+</PreferenceScreen>

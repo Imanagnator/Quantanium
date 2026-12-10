@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="bottom_bar_height">60dp</dimen>
+    <dimen name="page_corner">16dp</dimen>
+    <dimen name="sheet_corner">24dp</dimen>
+</resources>
