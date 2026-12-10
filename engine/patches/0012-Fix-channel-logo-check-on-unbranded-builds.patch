@@ -1,0 +1,33 @@
+From 7c09a4e8b20205dc5b9f64bd37c9d0389e820522 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Thu, 10 Dec 2026 22:02:01 +0000
+Subject: [PATCH] Fix channel logo check on unbranded builds
+
+---
+ chrome/browser/ui/webui/current_channel_logo.cc | 4 ----
+ 1 file changed, 4 deletions(-)
+
+diff --git a/chrome/browser/ui/webui/current_channel_logo.cc b/chrome/browser/ui/webui/current_channel_logo.cc
+index 70f983e..8738a1d 100644
+--- a/chrome/browser/ui/webui/current_channel_logo.cc
++++ b/chrome/browser/ui/webui/current_channel_logo.cc
+@@ -4,8 +4,6 @@
+ 
+ #include "chrome/browser/ui/webui/current_channel_logo.h"
+ 
+-#include "base/check_is_test.h"
+-#include "base/logging.h"
+ #include "base/version_info/channel.h"
+ #include "build/branding_buildflags.h"
+ #include "chrome/common/channel_info.h"
+@@ -29,8 +27,6 @@ int CurrentChannelLogoResourceId() {
+     case version_info::Channel::DEV:
+     case version_info::Channel::BETA:
+     case version_info::Channel::STABLE:
+-      CHECK_IS_TEST();
+-      [[fallthrough]];
+ #endif
+     case version_info::Channel::UNKNOWN:
+       return IDR_PRODUCT_LOGO_32;
+-- 
+2.39.5
