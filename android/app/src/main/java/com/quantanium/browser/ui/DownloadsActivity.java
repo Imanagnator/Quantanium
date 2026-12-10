@@ -322,6 +322,7 @@ public class DownloadsActivity extends AppCompatActivity {
             });
         }
 
+        final class Holder extends RecyclerView.ViewHolder {
         Holder(ItemDownloadBinding bind) {
             super(bind.getRoot());
             icon = bind.dlIcon;
@@ -336,5 +337,6 @@ public class DownloadsActivity extends AppCompatActivity {
         final com.google.android.material.progressindicator.LinearProgressIndicator progress;
         final TextView status;
         final View more;
+        }
     }
 }

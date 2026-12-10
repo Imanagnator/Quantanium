@@ -122,6 +122,7 @@ public class BookmarksActivity extends AppCompatActivity {
             });
         }
 
+        final class Holder extends RecyclerView.ViewHolder {
         Holder(ItemBookmarkBinding bind) {
             super(bind.getRoot());
             this.title = bind.bmTitle;
@@ -132,6 +133,7 @@ public class BookmarksActivity extends AppCompatActivity {
         final TextView title;
         final TextView url;
         final View more;
+        }
     }
 
     private void showEditDialog(BookmarkStore.Item it) {
