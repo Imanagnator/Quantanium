@@ -11,6 +11,8 @@ SPDX = "SPDX-License-Identifier: GPL-3.0-only"
 
 SOURCE_EXTS = (".java", ".kt", ".cc", ".h", ".py", ".sh", ".gn", ".gni", ".yml", ".yaml")
 UI_ATTRIBUTION_FILES = (
+    "engine/ui/java/src/com/quantanium/browser/ui/BookmarksDialog.java",
+    "engine/ui/java/src/com/quantanium/browser/ui/BrowserMenuDialog.java",
     "engine/ui/java/src/com/quantanium/browser/ui/ExtensionsSheetDialog.java",
     "engine/ui/java/src/com/quantanium/browser/ui/QuickJumpDialog.java",
     "engine/ui/java/src/com/quantanium/browser/ui/TabSwitcherDialog.java",

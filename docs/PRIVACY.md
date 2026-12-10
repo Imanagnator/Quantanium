@@ -1,26 +1,21 @@
-# Quantanium Privacy Policy (UI shell)
+# Quantanium Privacy Policy
 
-Zero telemetry. The app contains:
+Quantanium ships **zero telemetry**:
 
 - No analytics SDKs
 - No crash reporting SDKs
-- No tracking pixels, no advertising SDKs
-- No account, no sync, no servers of our own
+- No advertising SDKs or tracking pixels
+- No proprietary account or custom sync servers
 
-## Network requests the app can make, and why
+## Network Requests
 
-| Request | When | Default |
-| --- | --- | --- |
-| Pages you navigate to | Only when you browse | On (that is what a browser does) |
-| `https://<site>/favicon.ico` | Speed dial tile rendering | On, cached locally on the device |
-| DuckDuckGo autocomplete (`duckduckgo.com/ac`) | Only while typing, only if enabled | **Off** (Settings > Search) |
-| StevenBlack hosts file (raw.githubusercontent.com) | Only on "Update filter lists" | **Off** (user-triggered) |
+Quantanium only performs network requests initiated by your browsing or installed extensions:
 
-## What is stored, and where
+- Pages and media you visit inside Chromium tabs.
+- Search queries submitted to your selected search engine (`DuckDuckGo` by default; configurable to `Google`, `Brave`, `Startpage`, `Bing`, `Wikipedia`, or `GitHub`).
+- Extension store installations or updates you trigger from Chrome Web Store, Opera Add-ons, or Microsoft Edge Add-ons.
 
-- History: SQLite database in app-private storage. Clearable (Settings or History screen).
-- Bookmarks / speed dial: JSON in app-private storage.
-- Downloads: system Downloads folder via the platform DownloadManager (or
-  `Downloads/Quantanium` on Android 10+, or app storage on Android 8-9 for blob files).
-- Cookies/site data: standard WebView storage, clearable in Settings.
-- Nothing leaves the device except the requests listed in the table above.
+## On-Device Storage
+
+- **Browser profiles, history, cookies, and downloads:** Managed natively by Chromium 159 (`com.quantanium.browser` / `com.quantanium.browser.debug`) and clearable via `chrome://settings`, `chrome://history`, and `chrome://downloads`.
+- **Speed Dial, Bookmarks, Theme & Search Preference (`UiPrefs` / `BookmarkStore`):** Stored strictly on-device in app-private `SharedPreferences` (`quantanium_ui_prefs`) and optionally exported by you as standard Netscape HTML via Android's Storage Access Framework picker.

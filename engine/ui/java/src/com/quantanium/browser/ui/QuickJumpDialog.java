@@ -4,13 +4,15 @@
 package com.quantanium.browser.ui;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.inputmethod.EditorInfo;
@@ -18,10 +20,14 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 import com.quantanium.browser.api.QuantaniumCore;
+import java.util.List;
 
 final class QuickJumpDialog {
   private QuickJumpDialog() {}
@@ -31,44 +37,67 @@ final class QuickJumpDialog {
       return;
     }
 
-    int pad = dp(activity, 16);
+    UiPrefs.Theme t = UiPrefs.theme(activity);
+    int pad = UiPrefs.dp(activity, 16);
     LinearLayout root = new LinearLayout(activity);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setPadding(pad, pad, pad, pad);
     GradientDrawable rootBg = new GradientDrawable();
-    rootBg.setColor(Color.parseColor("#0B1023"));
-    rootBg.setCornerRadius(dp(activity, 18));
-    rootBg.setStroke(dp(activity, 1), Color.parseColor("#25345E"));
+    rootBg.setColor(t.dialogBg);
+    rootBg.setCornerRadius(UiPrefs.dp(activity, 20));
+    rootBg.setStroke(UiPrefs.dp(activity, 1), t.stroke);
     root.setBackground(rootBg);
 
-    TextView heading = new TextView(activity);
-    heading.setText("Quantanium Speed Dial");
-    heading.setTextColor(Color.parseColor("#E8EEFF"));
-    heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-    root.addView(heading);
+    LinearLayout topRow = new LinearLayout(activity);
+    topRow.setOrientation(LinearLayout.HORIZONTAL);
+    topRow.setGravity(Gravity.CENTER_VERTICAL);
 
+    TextView heading = new TextView(activity);
+    heading.setText("Speed Dial & Search");
+    heading.setTextColor(t.textMain);
+    heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+    heading.setSingleLine(true);
+    heading.setEllipsize(TextUtils.TruncateAt.END);
+    LinearLayout.LayoutParams headingLp =
+        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    headingLp.rightMargin = UiPrefs.dp(activity, 8);
+    heading.setLayoutParams(headingLp);
+    topRow.addView(heading);
+
+    Button engineChip =
+        UiPrefs.makePill(
+            activity,
+            UiPrefs.getSearchEngineLabel(activity),
+            t.surfaceAlt,
+            t.secondary,
+            t.stroke);
+    engineChip.setContentDescription("Cycle search engine");
+    topRow.addView(engineChip);
+    root.addView(topRow);
+
+    String currentUrl = core.navigation().currentUrl();
     EditText urlInput = new EditText(activity);
-    urlInput.setText(core.navigation().currentUrl());
+    urlInput.setText(currentUrl);
     urlInput.setSelectAllOnFocus(true);
     urlInput.setSingleLine(true);
-    urlInput.setMinHeight(dp(activity, 48));
-    urlInput.setMinimumHeight(dp(activity, 48));
-    urlInput.setHint("Search or enter URL");
-    urlInput.setTextColor(Color.parseColor("#FFFFFF"));
-    urlInput.setHintTextColor(Color.parseColor("#7D8BAE"));
+    urlInput.setMinHeight(UiPrefs.dp(activity, 48));
+    urlInput.setMinimumHeight(UiPrefs.dp(activity, 48));
+    urlInput.setHint("Search " + UiPrefs.getSearchEngineLabel(activity) + " or enter URL");
+    urlInput.setTextColor(t.textMain);
+    urlInput.setHintTextColor(t.textSub);
     urlInput.setImeOptions(EditorInfo.IME_ACTION_GO);
-    int inputPad = dp(activity, 12);
+    int inputPad = UiPrefs.dp(activity, 12);
     urlInput.setPadding(inputPad, inputPad, inputPad, inputPad);
     GradientDrawable inputBg = new GradientDrawable();
-    inputBg.setColor(Color.parseColor("#141E3C"));
-    inputBg.setCornerRadius(dp(activity, 14));
-    inputBg.setStroke(dp(activity, 1), Color.parseColor("#00E5FF"));
+    inputBg.setColor(t.inputBg);
+    inputBg.setCornerRadius(UiPrefs.dp(activity, 14));
+    inputBg.setStroke(UiPrefs.dp(activity, 1), t.secondary);
     urlInput.setBackground(inputBg);
     LinearLayout.LayoutParams inputLp =
         new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-    inputLp.topMargin = dp(activity, 12);
-    inputLp.bottomMargin = dp(activity, 12);
+    inputLp.topMargin = UiPrefs.dp(activity, 12);
+    inputLp.bottomMargin = UiPrefs.dp(activity, 10);
     root.addView(urlInput, inputLp);
 
     AlertDialog dialog = new AlertDialog.Builder(activity).setView(root).create();
@@ -77,10 +106,28 @@ final class QuickJumpDialog {
       window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
     }
 
+    engineChip.setOnClickListener(
+        v -> {
+          String cur = UiPrefs.getSearchEngineId(activity);
+          int nextIdx = 0;
+          for (int i = 0; i < UiPrefs.ENGINE_IDS.length; i++) {
+            if (UiPrefs.ENGINE_IDS[i].equals(cur)) {
+              nextIdx = (i + 1) % UiPrefs.ENGINE_IDS.length;
+              break;
+            }
+          }
+          UiPrefs.setSearchEngineId(activity, UiPrefs.ENGINE_IDS[nextIdx]);
+          String label = UiPrefs.ENGINE_LABELS[nextIdx];
+          engineChip.setText(label);
+          urlInput.setHint("Search " + label + " or enter URL");
+        });
+
     Runnable submit =
         () -> {
           CharSequence raw = urlInput.getText();
-          core.navigation().loadUrl(raw == null ? "" : raw.toString());
+          String resolved =
+              UiPrefs.resolveInput(activity, raw == null ? "" : raw.toString());
+          core.navigation().loadUrl(resolved);
           dialog.dismiss();
         };
 
@@ -98,10 +145,47 @@ final class QuickJumpDialog {
     LinearLayout navActions = new LinearLayout(activity);
     navActions.setOrientation(LinearLayout.HORIZONTAL);
     navActions.setGravity(Gravity.CENTER_VERTICAL);
-    Button goBtn = pill(activity, "Go", "#00E5FF", "#061326");
-    Button reloadBtn = pill(activity, "Reload", "#182346", "#CFE2FF");
-    Button newTabBtn = pill(activity, "+ Tab", "#182346", "#CFE2FF");
-    Button incogBtn = pill(activity, "+ Private", "#24193E", "#DFC8FF");
+
+    Button goBtn = UiPrefs.makePill(activity, "Go", t.secondary, t.secondaryFg, Color.TRANSPARENT);
+    navActions.addView(goBtn);
+
+    String clipText = readClipboardText(activity);
+    if (clipText != null && !clipText.isEmpty()) {
+      navActions.addView(UiPrefs.spacer(activity, 6));
+      Button pasteGoBtn =
+          UiPrefs.makePill(activity, "Paste & Go", t.accent, t.accentFg, Color.TRANSPARENT);
+      pasteGoBtn.setOnClickListener(
+          v -> {
+            core.navigation().loadUrl(UiPrefs.resolveInput(activity, clipText));
+            dialog.dismiss();
+          });
+      navActions.addView(pasteGoBtn);
+    }
+
+    navActions.addView(UiPrefs.spacer(activity, 6));
+    Button reloadBtn = UiPrefs.makePill(activity, "Reload", t.surfaceAlt, t.textMain, t.stroke);
+    navActions.addView(reloadBtn);
+
+    navActions.addView(UiPrefs.spacer(activity, 6));
+    Button newTabBtn = UiPrefs.makePill(activity, "+ Tab", t.surfaceAlt, t.textMain, t.stroke);
+    navActions.addView(newTabBtn);
+
+    navActions.addView(UiPrefs.spacer(activity, 6));
+    Button incogBtn =
+        UiPrefs.makePill(activity, "+ Private", t.privateBg, t.privateFg, Color.TRANSPARENT);
+    navActions.addView(incogBtn);
+
+    boolean bookmarked = BookmarkStore.contains(activity, currentUrl);
+    navActions.addView(UiPrefs.spacer(activity, 6));
+    Button bookmarkBtn =
+        UiPrefs.makePill(
+            activity,
+            bookmarked ? "\u2605 Saved" : "\u2606 Save",
+            t.surfaceAlt,
+            bookmarked ? t.secondary : t.textMain,
+            t.stroke);
+    navActions.addView(bookmarkBtn);
+
     goBtn.setOnClickListener(v -> submit.run());
     reloadBtn.setOnClickListener(
         v -> {
@@ -118,101 +202,256 @@ final class QuickJumpDialog {
           core.tabs().openNew("chrome://newtab", true);
           dialog.dismiss();
         });
-    navActions.addView(goBtn);
-    navActions.addView(space(activity, 6));
-    navActions.addView(reloadBtn);
-    navActions.addView(space(activity, 6));
-    navActions.addView(newTabBtn);
-    navActions.addView(space(activity, 6));
-    navActions.addView(incogBtn);
+    bookmarkBtn.setOnClickListener(
+        v -> {
+          if (currentUrl == null || currentUrl.trim().isEmpty()) {
+            Toast.makeText(activity, "Open a webpage first to save", Toast.LENGTH_SHORT).show();
+            return;
+          }
+          boolean saved =
+              BookmarkStore.toggle(activity, core.navigation().currentTitle(), currentUrl);
+          bookmarkBtn.setText(saved ? "\u2605 Saved" : "\u2606 Save");
+          bookmarkBtn.setTextColor(saved ? t.secondary : t.textMain);
+          Toast.makeText(
+                  activity,
+                  saved ? "Bookmark saved" : "Bookmark removed",
+                  Toast.LENGTH_SHORT)
+              .show();
+        });
+
     navScroller.addView(navActions);
     root.addView(navScroller);
 
+    LinearLayout dialHeader = new LinearLayout(activity);
+    dialHeader.setOrientation(LinearLayout.HORIZONTAL);
+    dialHeader.setGravity(Gravity.CENTER_VERTICAL);
+    dialHeader.setPadding(0, UiPrefs.dp(activity, 12), 0, UiPrefs.dp(activity, 6));
+
     TextView dialsLabel = new TextView(activity);
-    dialsLabel.setText("Quick Speed Dial");
-    dialsLabel.setTextColor(Color.parseColor("#9BA8C7"));
-    dialsLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-    dialsLabel.setPadding(0, dp(activity, 14), 0, dp(activity, 8));
-    root.addView(dialsLabel);
+    dialsLabel.setText("Speed Dial (long-press tile to remove)");
+    dialsLabel.setTextColor(t.textSub);
+    dialsLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+    dialsLabel.setLayoutParams(
+        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+    dialHeader.addView(dialsLabel);
 
-    String[][] dials = {
-      {"Chrome Store", "https://chromewebstore.google.com/"},
-      {"Opera Add-ons", "https://addons.opera.com/"},
-      {"Edge Add-ons", "https://microsoftedge.microsoft.com/addons/"},
-      {"DuckDuckGo", "https://duckduckgo.com/"},
-      {"Wikipedia", "https://en.wikipedia.org/"},
-      {"GitHub", "https://github.com/"},
-    };
+    Button addDialBtn = UiPrefs.makePill(activity, "+ Add Dial", t.surfaceAlt, t.textMain, t.stroke);
+    dialHeader.addView(addDialBtn);
+    root.addView(dialHeader);
 
-    LinearLayout row1 = new LinearLayout(activity);
-    row1.setOrientation(LinearLayout.HORIZONTAL);
-    LinearLayout row2 = new LinearLayout(activity);
-    row2.setOrientation(LinearLayout.HORIZONTAL);
-    row2.setPadding(0, dp(activity, 8), 0, 0);
+    ScrollView dialScroll = new ScrollView(activity);
+    LinearLayout dialGrid = new LinearLayout(activity);
+    dialGrid.setOrientation(LinearLayout.VERTICAL);
+    dialScroll.addView(dialGrid);
+    LinearLayout.LayoutParams dialScrollLp =
+        new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+    dialScroll.setMinimumHeight(UiPrefs.dp(activity, 110));
+    root.addView(dialScroll, dialScrollLp);
 
-    for (int i = 0; i < dials.length; i++) {
-      String label = dials[i][0];
-      String url = dials[i][1];
-      Button b = pill(activity, label, "#131B36", "#E8EEFF");
-      b.setSingleLine(true);
-      b.setEllipsize(TextUtils.TruncateAt.END);
-      LinearLayout.LayoutParams blp =
-          new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-      if (i % 3 != 0) blp.leftMargin = dp(activity, 6);
-      b.setLayoutParams(blp);
-      b.setOnClickListener(
-          v -> {
-            core.navigation().loadUrl(url);
-            dialog.dismiss();
-          });
-      if (i < 3) {
-        row1.addView(b);
-      } else {
-        row2.addView(b);
-      }
-    }
-    root.addView(row1);
-    root.addView(row2);
+    Runnable[] renderDialsHolder = new Runnable[1];
+    Runnable renderDials =
+        () -> {
+          if (activity.isFinishing() || activity.isDestroyed()) {
+            return;
+          }
+          dialGrid.removeAllViews();
+          List<UiPrefs.DialItem> dials = UiPrefs.getSpeedDials(activity);
+          if (dials.isEmpty()) {
+            Button resetBtn =
+                UiPrefs.makePill(
+                    activity, "Restore Default Dials", t.surfaceAlt, t.textMain, t.stroke);
+            resetBtn.setOnClickListener(
+                v -> {
+                  UiPrefs.resetSpeedDials(activity);
+                  renderDialsHolder[0].run();
+                });
+            dialGrid.addView(resetBtn);
+            return;
+          }
+          LinearLayout currentRow = null;
+          for (int i = 0; i < dials.size(); i++) {
+            if (i % 3 == 0) {
+              currentRow = new LinearLayout(activity);
+              currentRow.setOrientation(LinearLayout.HORIZONTAL);
+              if (i > 0) {
+                currentRow.setPadding(0, UiPrefs.dp(activity, 8), 0, 0);
+              }
+              dialGrid.addView(currentRow);
+            }
+            UiPrefs.DialItem item = dials.get(i);
+            Button b = UiPrefs.makePill(activity, item.title, t.surface, t.textMain, t.stroke);
+            LinearLayout.LayoutParams blp =
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i % 3 != 0) {
+              blp.leftMargin = UiPrefs.dp(activity, 6);
+            }
+            b.setLayoutParams(blp);
+            b.setOnClickListener(
+                v -> {
+                  core.navigation().loadUrl(item.url);
+                  dialog.dismiss();
+                });
+            b.setOnLongClickListener(
+                v -> {
+                  confirmRemoveDial(activity, item, renderDialsHolder[0]);
+                  return true;
+                });
+            if (currentRow != null) {
+              currentRow.addView(b);
+            }
+          }
+        };
+    renderDialsHolder[0] = renderDials;
+
+    addDialBtn.setOnClickListener(
+        v -> showAddDialDialog(activity, t, currentUrl, core.navigation().currentTitle(), renderDials));
 
     TextView attribution = new TextView(activity);
     attribution.setText("Quantanium \u2022 \u00a9 2026 Tamal Mitra \u2022 GPL-3.0-only");
-    attribution.setTextColor(Color.parseColor("#7D8BAE"));
+    attribution.setTextColor(t.textSub);
     attribution.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
     attribution.setGravity(Gravity.CENTER_HORIZONTAL);
-    attribution.setPadding(0, dp(activity, 12), 0, 0);
+    attribution.setPadding(0, UiPrefs.dp(activity, 12), 0, 0);
     root.addView(attribution);
 
+    renderDials.run();
     dialog.show();
   }
 
-  private static Button pill(
-      @NonNull Activity activity, @NonNull String label, String bgHex, String fgHex) {
-    Button btn = new Button(activity);
-    btn.setText(label);
-    btn.setAllCaps(false);
-    btn.setTextColor(Color.parseColor(fgHex));
-    btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-    btn.setMinHeight(dp(activity, 48));
-    btn.setMinimumHeight(dp(activity, 48));
-    btn.setMinWidth(dp(activity, 48));
-    btn.setMinimumWidth(dp(activity, 48));
-    btn.setPadding(dp(activity, 10), dp(activity, 6), dp(activity, 10), dp(activity, 6));
-    GradientDrawable d = new GradientDrawable();
-    d.setColor(Color.parseColor(bgHex));
-    d.setCornerRadius(dp(activity, 16));
-    btn.setBackground(d);
-    return btn;
+  private static void showAddDialDialog(
+      @NonNull Activity activity,
+      @NonNull UiPrefs.Theme t,
+      @Nullable String currentUrl,
+      @Nullable String currentTitle,
+      @NonNull Runnable onSaved) {
+    if (activity.isFinishing() || activity.isDestroyed()) {
+      return;
+    }
+    int pad = UiPrefs.dp(activity, 16);
+    LinearLayout box = new LinearLayout(activity);
+    box.setOrientation(LinearLayout.VERTICAL);
+    box.setPadding(pad, pad, pad, pad);
+    GradientDrawable bg = new GradientDrawable();
+    bg.setColor(t.dialogBg);
+    bg.setCornerRadius(UiPrefs.dp(activity, 16));
+    bg.setStroke(UiPrefs.dp(activity, 1), t.stroke);
+    box.setBackground(bg);
+
+    TextView heading = new TextView(activity);
+    heading.setText("Add Speed Dial Tile");
+    heading.setTextColor(t.textMain);
+    heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+    box.addView(heading);
+
+    EditText titleInput = styledField(activity, t, "Title (e.g. GitHub)", currentTitle);
+    LinearLayout.LayoutParams tLp =
+        new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    tLp.topMargin = UiPrefs.dp(activity, 10);
+    box.addView(titleInput, tLp);
+
+    EditText urlInput = styledField(activity, t, "URL (e.g. https://github.com)", currentUrl);
+    LinearLayout.LayoutParams uLp =
+        new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+    uLp.topMargin = UiPrefs.dp(activity, 8);
+    uLp.bottomMargin = UiPrefs.dp(activity, 12);
+    box.addView(urlInput, uLp);
+
+    LinearLayout btns = new LinearLayout(activity);
+    btns.setOrientation(LinearLayout.HORIZONTAL);
+    btns.setGravity(Gravity.END);
+    Button cancel = UiPrefs.makePill(activity, "Cancel", t.surfaceAlt, t.textMain, t.stroke);
+    Button save = UiPrefs.makePill(activity, "Save Tile", t.accent, t.accentFg, Color.TRANSPARENT);
+    btns.addView(cancel);
+    btns.addView(UiPrefs.spacer(activity, 8));
+    btns.addView(save);
+    box.addView(btns);
+
+    AlertDialog addDlg = new AlertDialog.Builder(activity).setView(box).create();
+    Window w = addDlg.getWindow();
+    if (w != null) {
+      w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+    }
+    cancel.setOnClickListener(v -> addDlg.dismiss());
+    save.setOnClickListener(
+        v -> {
+          String rawUrl = urlInput.getText() == null ? "" : urlInput.getText().toString().trim();
+          String rawTitle =
+              titleInput.getText() == null ? "" : titleInput.getText().toString().trim();
+          if (rawUrl.isEmpty()) {
+            Toast.makeText(activity, "Enter a URL for this Speed Dial", Toast.LENGTH_SHORT).show();
+            return;
+          }
+          UiPrefs.addSpeedDial(activity, rawTitle, rawUrl);
+          onSaved.run();
+          addDlg.dismiss();
+        });
+    addDlg.show();
   }
 
-  private static View space(@NonNull Activity activity, int widthDp) {
-    View s = new View(activity);
-    s.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, widthDp), 1));
-    return s;
+  private static void confirmRemoveDial(
+      @NonNull Activity activity, @NonNull UiPrefs.DialItem item, @NonNull Runnable onRemoved) {
+    if (activity.isFinishing() || activity.isDestroyed()) {
+      return;
+    }
+    new AlertDialog.Builder(activity)
+        .setTitle("Remove Speed Dial")
+        .setMessage("Remove \"" + item.title + "\" from Speed Dial?")
+        .setPositiveButton(
+            "Remove",
+            (d, which) -> {
+              UiPrefs.removeSpeedDial(activity, item.url);
+              onRemoved.run();
+            })
+        .setNegativeButton("Cancel", null)
+        .show();
   }
 
-  private static int dp(@NonNull Activity activity, int value) {
-    return (int)
-        TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP, value, activity.getResources().getDisplayMetrics());
+  private static EditText styledField(
+      @NonNull Activity activity,
+      @NonNull UiPrefs.Theme t,
+      @NonNull String hint,
+      @Nullable String prefill) {
+    EditText et = new EditText(activity);
+    if (prefill != null && !prefill.trim().isEmpty()) {
+      et.setText(prefill.trim());
+    }
+    et.setSingleLine(true);
+    et.setMinHeight(UiPrefs.dp(activity, 48));
+    et.setMinimumHeight(UiPrefs.dp(activity, 48));
+    et.setHint(hint);
+    et.setTextColor(t.textMain);
+    et.setHintTextColor(t.textSub);
+    int pad = UiPrefs.dp(activity, 12);
+    et.setPadding(pad, pad, pad, pad);
+    GradientDrawable bg = new GradientDrawable();
+    bg.setColor(t.inputBg);
+    bg.setCornerRadius(UiPrefs.dp(activity, 12));
+    bg.setStroke(UiPrefs.dp(activity, 1), t.stroke);
+    et.setBackground(bg);
+    return et;
+  }
+
+  private static @Nullable String readClipboardText(@NonNull Activity activity) {
+    try {
+      ClipboardManager cm =
+          (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+      if (cm == null || !cm.hasPrimaryClip()) {
+        return null;
+      }
+      ClipData clip = cm.getPrimaryClip();
+      if (clip == null || clip.getItemCount() == 0) {
+        return null;
+      }
+      CharSequence seq = clip.getItemAt(0).coerceToText(activity);
+      if (seq == null) {
+        return null;
+      }
+      String text = seq.toString().trim();
+      return text.isEmpty() ? null : text;
+    } catch (Exception ignored) {
+      return null;
+    }
   }
 }

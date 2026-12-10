@@ -10,7 +10,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.Button;
@@ -26,6 +25,10 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 final class TabSwitcherDialog {
+  private static final int FILTER_ALL = 0;
+  private static final int FILTER_REGULAR = 1;
+  private static final int FILTER_PRIVATE = 2;
+
   private TabSwitcherDialog() {}
 
   static void show(@NonNull Activity activity, @NonNull QuantaniumCore core) {
@@ -33,14 +36,15 @@ final class TabSwitcherDialog {
       return;
     }
 
-    int pad = dp(activity, 16);
+    UiPrefs.Theme t = UiPrefs.theme(activity);
+    int pad = UiPrefs.dp(activity, 16);
     LinearLayout root = new LinearLayout(activity);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setPadding(pad, pad, pad, pad);
     GradientDrawable rootBg = new GradientDrawable();
-    rootBg.setColor(Color.parseColor("#0B1023"));
-    rootBg.setCornerRadius(dp(activity, 18));
-    rootBg.setStroke(dp(activity, 1), Color.parseColor("#25345E"));
+    rootBg.setColor(t.dialogBg);
+    rootBg.setCornerRadius(UiPrefs.dp(activity, 20));
+    rootBg.setStroke(UiPrefs.dp(activity, 1), t.stroke);
     root.setBackground(rootBg);
 
     LinearLayout header = new LinearLayout(activity);
@@ -49,39 +53,64 @@ final class TabSwitcherDialog {
 
     TextView title = new TextView(activity);
     title.setText("Tabs");
-    title.setTextColor(Color.parseColor("#E8EEFF"));
+    title.setTextColor(t.textMain);
     title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
     title.setSingleLine(true);
     title.setEllipsize(TextUtils.TruncateAt.END);
     LinearLayout.LayoutParams titleLp =
         new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-    titleLp.rightMargin = dp(activity, 8);
+    titleLp.rightMargin = UiPrefs.dp(activity, 8);
     title.setLayoutParams(titleLp);
     header.addView(title);
 
-    Button newTabBtn = pill(activity, "+ New Tab", "#00E5FF", "#061326");
-    Button incogBtn = pill(activity, "+ Private", "#24193E", "#DFC8FF");
+    Button newTabBtn =
+        UiPrefs.makePill(activity, "+ New Tab", t.secondary, t.secondaryFg, Color.TRANSPARENT);
+    Button incogBtn =
+        UiPrefs.makePill(activity, "+ Private", t.privateBg, t.privateFg, Color.TRANSPARENT);
     header.addView(newTabBtn);
-    header.addView(space(activity, 6));
+    header.addView(UiPrefs.spacer(activity, 6));
     header.addView(incogBtn);
     root.addView(header);
+
+    // Segmented Regular / Private Filter Bar
+    LinearLayout filterRow = new LinearLayout(activity);
+    filterRow.setOrientation(LinearLayout.HORIZONTAL);
+    filterRow.setPadding(0, UiPrefs.dp(activity, 10), 0, UiPrefs.dp(activity, 6));
+    Button allPill = UiPrefs.makePill(activity, "All", t.accent, t.accentFg, Color.TRANSPARENT);
+    Button regPill = UiPrefs.makePill(activity, "Regular", t.surface, t.textMain, t.stroke);
+    Button privPill = UiPrefs.makePill(activity, "Private", t.surface, t.textMain, t.stroke);
+    LinearLayout.LayoutParams allLp =
+        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    LinearLayout.LayoutParams regLp =
+        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    regLp.leftMargin = UiPrefs.dp(activity, 6);
+    LinearLayout.LayoutParams privLp =
+        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+    privLp.leftMargin = UiPrefs.dp(activity, 6);
+    allPill.setLayoutParams(allLp);
+    regPill.setLayoutParams(regLp);
+    privPill.setLayoutParams(privLp);
+    filterRow.addView(allPill);
+    filterRow.addView(regPill);
+    filterRow.addView(privPill);
+    root.addView(filterRow);
 
     ScrollView scroll = new ScrollView(activity);
     LinearLayout listBox = new LinearLayout(activity);
     listBox.setOrientation(LinearLayout.VERTICAL);
-    listBox.setPadding(0, dp(activity, 12), 0, 0);
+    listBox.setPadding(0, UiPrefs.dp(activity, 6), 0, 0);
     scroll.addView(listBox);
     LinearLayout.LayoutParams scrollLp =
         new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-    scroll.setMinimumHeight(dp(activity, 200));
+    scroll.setMinimumHeight(UiPrefs.dp(activity, 200));
     root.addView(scroll, scrollLp);
 
     TextView attribution = new TextView(activity);
     attribution.setText("Quantanium \u2022 \u00a9 2026 Tamal Mitra \u2022 GPL-3.0-only");
-    attribution.setTextColor(Color.parseColor("#7D8BAE"));
+    attribution.setTextColor(t.textSub);
     attribution.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
     attribution.setGravity(Gravity.CENTER_HORIZONTAL);
-    attribution.setPadding(0, dp(activity, 10), 0, 0);
+    attribution.setPadding(0, UiPrefs.dp(activity, 10), 0, 0);
     root.addView(attribution);
 
     AlertDialog dialog = new AlertDialog.Builder(activity).setView(root).create();
@@ -90,30 +119,66 @@ final class TabSwitcherDialog {
       window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
     }
     final AtomicBoolean closed = new AtomicBoolean(false);
+    final int[] filterHolder = {FILTER_ALL};
 
     Runnable renderTabs =
         () -> {
           if (closed.get() || activity.isFinishing() || activity.isDestroyed()) {
             return;
           }
-          listBox.removeAllViews();
           List<TabInfo> regular = core.tabs().list(false);
           List<TabInfo> incognito = core.tabs().list(true);
-          if (regular.isEmpty() && incognito.isEmpty()) {
+          int total = regular.size() + incognito.size();
+          allPill.setText("All (" + total + ")");
+          regPill.setText("Regular (" + regular.size() + ")");
+          privPill.setText("Private (" + incognito.size() + ")");
+
+          styleFilterPill(activity, allPill, filterHolder[0] == FILTER_ALL, false, t);
+          styleFilterPill(activity, regPill, filterHolder[0] == FILTER_REGULAR, false, t);
+          styleFilterPill(activity, privPill, filterHolder[0] == FILTER_PRIVATE, true, t);
+
+          listBox.removeAllViews();
+          int shown = 0;
+          if (filterHolder[0] != FILTER_PRIVATE) {
+            for (TabInfo tab : regular) {
+              listBox.addView(buildTabCard(activity, core, t, tab, dialog));
+              shown++;
+            }
+          }
+          if (filterHolder[0] != FILTER_REGULAR) {
+            for (TabInfo tab : incognito) {
+              listBox.addView(buildTabCard(activity, core, t, tab, dialog));
+              shown++;
+            }
+          }
+          if (shown == 0) {
             TextView empty = new TextView(activity);
-            empty.setText("No active tabs.");
-            empty.setTextColor(Color.parseColor("#9BA8C7"));
-            empty.setPadding(0, dp(activity, 16), 0, dp(activity, 16));
+            empty.setText(
+                filterHolder[0] == FILTER_PRIVATE
+                    ? "No private tabs open. Tap + Private to start one."
+                    : "No active tabs in this view.");
+            empty.setTextColor(t.textSub);
+            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            empty.setPadding(0, UiPrefs.dp(activity, 16), 0, UiPrefs.dp(activity, 16));
             listBox.addView(empty);
-            return;
-          }
-          for (TabInfo tab : regular) {
-            listBox.addView(buildTabCard(activity, core, tab, dialog));
-          }
-          for (TabInfo tab : incognito) {
-            listBox.addView(buildTabCard(activity, core, tab, dialog));
           }
         };
+
+    allPill.setOnClickListener(
+        v -> {
+          filterHolder[0] = FILTER_ALL;
+          renderTabs.run();
+        });
+    regPill.setOnClickListener(
+        v -> {
+          filterHolder[0] = FILTER_REGULAR;
+          renderTabs.run();
+        });
+    privPill.setOnClickListener(
+        v -> {
+          filterHolder[0] = FILTER_PRIVATE;
+          renderTabs.run();
+        });
 
     Subscription sub = core.tabs().observe(renderTabs);
     dialog.setOnDismissListener(
@@ -137,34 +202,56 @@ final class TabSwitcherDialog {
     dialog.show();
   }
 
+  private static void styleFilterPill(
+      @NonNull Activity activity,
+      @NonNull Button pill,
+      boolean selected,
+      boolean isPrivatePill,
+      @NonNull UiPrefs.Theme t) {
+    GradientDrawable d = new GradientDrawable();
+    if (selected) {
+      d.setColor(isPrivatePill ? t.privateBg : t.accent);
+      pill.setTextColor(isPrivatePill ? t.privateFg : t.accentFg);
+    } else {
+      d.setColor(t.surface);
+      d.setStroke(UiPrefs.dp(activity, 1), t.stroke);
+      pill.setTextColor(t.textMain);
+    }
+    d.setCornerRadius(UiPrefs.dp(activity, 18));
+    pill.setBackground(d);
+  }
+
   private static LinearLayout buildTabCard(
       @NonNull Activity activity,
       @NonNull QuantaniumCore core,
+      @NonNull UiPrefs.Theme t,
       @NonNull TabInfo tab,
       @NonNull AlertDialog dialog) {
     LinearLayout row = new LinearLayout(activity);
     row.setOrientation(LinearLayout.HORIZONTAL);
     row.setGravity(Gravity.CENTER_VERTICAL);
-    int p = dp(activity, 12);
+    int p = UiPrefs.dp(activity, 12);
     row.setPadding(p, p, p, p);
     LinearLayout.LayoutParams lp =
         new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-    lp.bottomMargin = dp(activity, 8);
+    lp.bottomMargin = UiPrefs.dp(activity, 8);
     row.setLayoutParams(lp);
 
     GradientDrawable bg = new GradientDrawable();
-    bg.setColor(Color.parseColor(tab.incognito ? "#1C1433" : "#131B36"));
-    bg.setCornerRadius(dp(activity, 14));
+    bg.setColor(tab.incognito ? t.privateBg : t.surface);
+    bg.setCornerRadius(UiPrefs.dp(activity, 14));
     bg.setStroke(
-        dp(activity, 1), Color.parseColor(tab.active ? "#00E5FF" : "#25345E"));
+        UiPrefs.dp(activity, tab.active ? 2 : 1),
+        tab.active ? t.secondary : t.stroke);
     row.setBackground(bg);
 
     LinearLayout meta = new LinearLayout(activity);
     meta.setOrientation(LinearLayout.VERTICAL);
-    meta.setMinimumHeight(dp(activity, 48));
+    meta.setMinimumHeight(UiPrefs.dp(activity, 48));
     meta.setGravity(Gravity.CENTER_VERTICAL);
-    meta.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+    meta.setLayoutParams(
+        new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
     meta.setOnClickListener(
         v -> {
           core.tabs().activate(tab.id);
@@ -174,8 +261,9 @@ final class TabSwitcherDialog {
     TextView title = new TextView(activity);
     String displayTitle =
         tab.title == null || tab.title.isEmpty() ? "New Tab" : tab.title;
-    title.setText((tab.incognito ? "[Private] " : "") + displayTitle);
-    title.setTextColor(Color.parseColor("#FFFFFF"));
+    String prefix = tab.incognito ? "[Private] " : (tab.active ? "[Active] " : "");
+    title.setText(prefix + displayTitle);
+    title.setTextColor(tab.incognito ? t.privateFg : t.textMain);
     title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
     title.setSingleLine(true);
     title.setEllipsize(TextUtils.TruncateAt.END);
@@ -183,49 +271,19 @@ final class TabSwitcherDialog {
 
     TextView url = new TextView(activity);
     url.setText(tab.url == null ? "" : tab.url);
-    url.setTextColor(Color.parseColor("#8CA1C8"));
+    url.setTextColor(t.textSub);
     url.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
     url.setSingleLine(true);
     url.setEllipsize(TextUtils.TruncateAt.END);
     meta.addView(url);
     row.addView(meta);
 
-    Button closeBtn = pill(activity, "\u00d7", "#242D4B", "#DCE7FF");
+    Button closeBtn =
+        UiPrefs.makePill(activity, "\u00d7", t.surfaceAlt, t.textMain, t.stroke);
     closeBtn.setContentDescription("Close tab " + displayTitle);
     closeBtn.setOnClickListener(v -> core.tabs().close(tab.id));
-    row.addView(space(activity, 8));
+    row.addView(UiPrefs.spacer(activity, 8));
     row.addView(closeBtn);
     return row;
-  }
-
-  private static Button pill(
-      @NonNull Activity activity, @NonNull String label, String bgHex, String fgHex) {
-    Button btn = new Button(activity);
-    btn.setText(label);
-    btn.setAllCaps(false);
-    btn.setTextColor(Color.parseColor(fgHex));
-    btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-    btn.setMinHeight(dp(activity, 48));
-    btn.setMinimumHeight(dp(activity, 48));
-    btn.setMinWidth(dp(activity, 48));
-    btn.setMinimumWidth(dp(activity, 48));
-    btn.setPadding(dp(activity, 12), dp(activity, 6), dp(activity, 12), dp(activity, 6));
-    GradientDrawable d = new GradientDrawable();
-    d.setColor(Color.parseColor(bgHex));
-    d.setCornerRadius(dp(activity, 16));
-    btn.setBackground(d);
-    return btn;
-  }
-
-  private static View space(@NonNull Activity activity, int widthDp) {
-    View s = new View(activity);
-    s.setLayoutParams(new LinearLayout.LayoutParams(dp(activity, widthDp), 1));
-    return s;
-  }
-
-  private static int dp(@NonNull Activity activity, int value) {
-    return (int)
-        TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP, value, activity.getResources().getDisplayMetrics());
   }
 }

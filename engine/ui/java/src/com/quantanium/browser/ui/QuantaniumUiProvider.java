@@ -4,7 +4,7 @@
 package com.quantanium.browser.ui;
 
 import android.app.Activity;
-import android.graphics.Color;
+import android.content.SharedPreferences;
 import android.graphics.drawable.GradientDrawable;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -43,11 +43,12 @@ public final class QuantaniumUiProvider implements UiProvider {
       return;
     }
 
-    Button backBtn = navButton(activity, "\u2190", "Back");
-    Button fwdBtn = navButton(activity, "\u2192", "Forward");
-    Button hubBtn = pillButton(activity, "Q  Search / Dial", "#00E5FF", "#061326");
-    Button tabsBtn = navButton(activity, "1", "Tabs");
-    Button extBtn = navButton(activity, "Ext", "Desktop Extensions");
+    Button backBtn = dockButton(activity, "\u2190", "Back");
+    Button fwdBtn = dockButton(activity, "\u2192", "Forward");
+    Button hubBtn = dockCenterPill(activity, "Q  Search / Dial");
+    Button tabsBtn = dockButton(activity, "1", "Tabs");
+    Button extBtn = dockButton(activity, "Ext", "Desktop Extensions");
+    Button menuBtn = dockButton(activity, "\u2630", "Quantanium Hub Menu");
 
     LinearLayout dock =
         new LinearLayout(activity) {
@@ -56,11 +57,11 @@ public final class QuantaniumUiProvider implements UiProvider {
             ViewParent parent = getParent();
             int avail =
                 parent instanceof View pv && pv.getMeasuredWidth() > 0
-                    ? pv.getMeasuredWidth() - dp(activity, 16)
+                    ? pv.getMeasuredWidth() - dp(activity, 12)
                     : 0;
             if (avail > 0) {
-              int reserved = dp(activity, 240);
-              hubBtn.setMaxWidth(Math.max(dp(activity, 96), avail - reserved));
+              int reserved = dp(activity, 268);
+              hubBtn.setMaxWidth(Math.max(dp(activity, 80), avail - reserved));
               if (MeasureSpec.getMode(widthMeasureSpec) == MeasureSpec.UNSPECIFIED
                   || MeasureSpec.getSize(widthMeasureSpec) > avail) {
                 widthMeasureSpec = MeasureSpec.makeMeasureSpec(avail, MeasureSpec.AT_MOST);
@@ -73,31 +74,49 @@ public final class QuantaniumUiProvider implements UiProvider {
     dock.setOrientation(LinearLayout.HORIZONTAL);
     dock.setGravity(Gravity.CENTER_VERTICAL);
     dock.setElevation(dp(activity, 10));
-    int hPad = dp(activity, 10);
+    int hPad = dp(activity, 6);
     int vPad = dp(activity, 6);
     dock.setPadding(hPad, vPad, hPad, vPad);
 
-    GradientDrawable bg = new GradientDrawable();
-    bg.setColor(Color.parseColor("#EB0F162E"));
-    bg.setCornerRadius(dp(activity, 28));
-    bg.setStroke(dp(activity, 1), Color.parseColor("#2A3A68"));
-    dock.setBackground(bg);
+    Runnable applyTheme =
+        () -> {
+          if (activity.isFinishing() || activity.isDestroyed()) {
+            return;
+          }
+          UiPrefs.Theme t = UiPrefs.theme(activity);
+          GradientDrawable bg = new GradientDrawable();
+          bg.setColor(t.dockBg);
+          bg.setCornerRadius(dp(activity, 28));
+          bg.setStroke(dp(activity, 1), t.stroke);
+          dock.setBackground(bg);
+
+          styleCircleBtn(activity, backBtn, t.surfaceAlt, t.textMain);
+          styleCircleBtn(activity, fwdBtn, t.surfaceAlt, t.textMain);
+          styleCenterPill(activity, hubBtn, t.secondary, t.secondaryFg);
+          styleCircleBtn(activity, tabsBtn, t.surfaceAlt, t.textMain);
+          styleCircleBtn(activity, extBtn, t.surfaceAlt, t.textMain);
+          styleCircleBtn(activity, menuBtn, t.accent, t.accentFg);
+        };
+    applyTheme.run();
 
     backBtn.setOnClickListener(v -> core.navigation().back());
     fwdBtn.setOnClickListener(v -> core.navigation().forward());
     hubBtn.setOnClickListener(v -> QuickJumpDialog.show(activity, core));
     tabsBtn.setOnClickListener(v -> TabSwitcherDialog.show(activity, core));
     extBtn.setOnClickListener(v -> ExtensionsSheetDialog.show(activity, core));
+    menuBtn.setOnClickListener(v -> BrowserMenuDialog.show(activity, core, applyTheme));
 
     dock.addView(backBtn);
-    dock.addView(space(activity, 4));
+    dock.addView(space(activity, 2));
     dock.addView(fwdBtn);
-    dock.addView(space(activity, 6));
-    dock.addView(hubBtn);
-    dock.addView(space(activity, 6));
-    dock.addView(tabsBtn);
     dock.addView(space(activity, 4));
+    dock.addView(hubBtn);
+    dock.addView(space(activity, 4));
+    dock.addView(tabsBtn);
+    dock.addView(space(activity, 2));
     dock.addView(extBtn);
+    dock.addView(space(activity, 2));
+    dock.addView(menuBtn);
 
     Runnable updateCount =
         () -> {
@@ -110,6 +129,12 @@ public final class QuantaniumUiProvider implements UiProvider {
           fwdBtn.setAlpha(core.navigation().canGoForward() ? 1f : 0.45f);
         };
     final Subscription[] subHolder = new Subscription[1];
+    final SharedPreferences.OnSharedPreferenceChangeListener prefListener =
+        (sp, key) -> {
+          if (UiPrefs.KEY_THEME.equals(key)) {
+            dock.post(applyTheme);
+          }
+        };
     dock.addOnAttachStateChangeListener(
         new View.OnAttachStateChangeListener() {
           @Override
@@ -118,6 +143,8 @@ public final class QuantaniumUiProvider implements UiProvider {
               subHolder[0].dispose();
             }
             subHolder[0] = core.tabs().observe(updateCount);
+            UiPrefs.prefs(activity).registerOnSharedPreferenceChangeListener(prefListener);
+            applyTheme.run();
             updateCount.run();
           }
 
@@ -127,6 +154,7 @@ public final class QuantaniumUiProvider implements UiProvider {
               subHolder[0].dispose();
               subHolder[0] = null;
             }
+            UiPrefs.prefs(activity).unregisterOnSharedPreferenceChangeListener(prefListener);
           }
         });
 
@@ -135,7 +163,7 @@ public final class QuantaniumUiProvider implements UiProvider {
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
     lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
     int baseMargin = dp(activity, 12);
-    int sideMargin = dp(activity, 8);
+    int sideMargin = dp(activity, 6);
     lp.leftMargin = sideMargin;
     lp.rightMargin = sideMargin;
     lp.bottomMargin = baseMargin;
@@ -154,46 +182,54 @@ public final class QuantaniumUiProvider implements UiProvider {
     ViewCompat.requestApplyInsets(dock);
   }
 
-  private static Button navButton(
+  private static Button dockButton(
       @NonNull Activity activity, @NonNull String label, @NonNull String description) {
     Button btn = new Button(activity);
     btn.setText(label);
     btn.setContentDescription(description);
     btn.setAllCaps(false);
     btn.setSingleLine(true);
-    btn.setTextColor(Color.parseColor("#E8EEFF"));
-    btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+    btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
     int size = dp(activity, 48);
     btn.setMinWidth(size);
     btn.setMinimumWidth(size);
     btn.setMinHeight(size);
     btn.setMinimumHeight(size);
-    btn.setPadding(dp(activity, 8), 0, dp(activity, 8), 0);
-    GradientDrawable d = new GradientDrawable();
-    d.setColor(Color.parseColor("#182346"));
-    d.setCornerRadius(dp(activity, 24));
-    btn.setBackground(d);
+    btn.setPadding(dp(activity, 4), 0, dp(activity, 4), 0);
     return btn;
   }
 
-  private static Button pillButton(
-      @NonNull Activity activity, @NonNull String label, String bgHex, String fgHex) {
+  private static Button dockCenterPill(@NonNull Activity activity, @NonNull String label) {
     Button btn = new Button(activity);
     btn.setText(label);
+    btn.setContentDescription("Search or Speed Dial");
     btn.setAllCaps(false);
     btn.setSingleLine(true);
     btn.setEllipsize(TextUtils.TruncateAt.END);
-    btn.setTextColor(Color.parseColor(fgHex));
     btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-    int h = dp(activity, 14);
+    int h = dp(activity, 12);
     btn.setMinHeight(dp(activity, 48));
     btn.setMinimumHeight(dp(activity, 48));
     btn.setPadding(h, 0, h, 0);
+    return btn;
+  }
+
+  private static void styleCircleBtn(
+      @NonNull Activity activity, @NonNull Button btn, int bgColor, int fgColor) {
+    btn.setTextColor(fgColor);
     GradientDrawable d = new GradientDrawable();
-    d.setColor(Color.parseColor(bgHex));
+    d.setColor(bgColor);
     d.setCornerRadius(dp(activity, 24));
     btn.setBackground(d);
-    return btn;
+  }
+
+  private static void styleCenterPill(
+      @NonNull Activity activity, @NonNull Button btn, int bgColor, int fgColor) {
+    btn.setTextColor(fgColor);
+    GradientDrawable d = new GradientDrawable();
+    d.setColor(bgColor);
+    d.setCornerRadius(dp(activity, 24));
+    btn.setBackground(d);
   }
 
   private static View space(@NonNull Activity activity, int widthDp) {
