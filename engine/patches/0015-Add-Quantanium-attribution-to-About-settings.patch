@@ -54,7 +54,7 @@ index c3af843..bdb606d 100644
 +        Created by Tamal Mitra • Licensed under GNU GPL-3.0-only (Section 7 attribution preserved)
 +      </message>
 +      <message name="IDS_QUANTANIUM_LEGAL_SUMMARY" desc="Summary for Quantanium copyright and GPL-3.0 legal notice." translateable="false">
-+        Copyright (C) 2026 Tamal Mitra — GNU GPL-3.0-only with Section 7 mandatory author attribution.
++        Copyright © 2026 Tamal Mitra — GNU GPL-3.0-only with Section 7 mandatory author attribution.
 +      </message>
 +      <message name="IDS_QUANTANIUM_SOURCE_TITLE" desc="Title for Quantanium source repository link." translateable="false">
 +        Quantanium Source Code &amp; License
