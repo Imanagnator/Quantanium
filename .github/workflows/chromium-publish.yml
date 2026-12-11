@@ -134,6 +134,10 @@ jobs:
             echo "| **SHA-256** | \`${SHA_HASH}\` |"
             echo "| **Build Run** | #${{ steps.find_art.outputs.run_id }} |"
             echo "| **License & Attribution** | \`GPL-3.0-only\` — Copyright © 2026 **Tamal Mitra** (see \`LICENSE\`, \`NOTICE\`, \`CREDITS.md\`) |"
+            echo ""
+            echo "### Install Notes"
+            echo "- Download the \`.apk\` file from **Assets** below (do not download internal \`quantanium-ckpt-*\` build-cache files from GitHub Actions)."
+            echo "- If updating from an older build fails with a package conflict, uninstall the old \`Chromium\` / \`com.quantanium.browser.debug\` package once and install this APK cleanly."
           } > ../release-notes.md
 
           echo "pin=$CHROMIUM_PIN" >> "$GITHUB_OUTPUT"

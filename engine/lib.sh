@@ -104,6 +104,51 @@ find_aapt2() {
     return 0
 }
 
+find_zipalign() {
+    local -a roots=() hits=()
+    [ -n "${ANDROID_HOME:-}" ] && roots+=("$ANDROID_HOME")
+    [ -n "${ANDROID_SDK_ROOT:-}" ] && roots+=("$ANDROID_SDK_ROOT")
+    if [ -n "${SRC_DIR:-}" ]; then
+        roots+=("$SRC_DIR/third_party/android_sdk/public")
+    fi
+    local r c
+    for r in "${roots[@]}"; do
+        for c in "$r"/build-tools/*/zipalign; do
+            [ -f "$c" ] && hits+=("$c")
+        done
+    done
+    if [ "${#hits[@]}" -gt 0 ]; then
+        printf '%s\n' "${hits[@]}" | sort -V | tail -n1
+        return 0
+    fi
+    local sys_align
+    sys_align=$(command -v zipalign 2>/dev/null || true)
+    if [ -n "$sys_align" ]; then
+        printf '%s\n' "$sys_align"
+        return 0
+    fi
+    return 0
+}
+
+prepare_aligned_apk() {
+    local input_apk="$1"
+    local aligned_apk="$2"
+    local aligner
+    aligner=$(find_zipalign || true)
+    if [ -z "$aligner" ] || [ ! -x "$aligner" ]; then
+        cp "$input_apk" "$aligned_apk"
+        return 0
+    fi
+    if "$aligner" -c -P 16 4 "$input_apk" >/dev/null 2>&1; then
+        cp "$input_apk" "$aligned_apk"
+        return 0
+    fi
+    echo "[quantanium] APK is not 16 KB page-aligned; running zipalign -p -P 16 before signing..." >&2
+    if ! "$aligner" -f -p -P 16 4 "$input_apk" "$aligned_apk" >/dev/null 2>&1; then
+        "$aligner" -f -p 4 "$input_apk" "$aligned_apk"
+    fi
+}
+
 # run_apksigner <spec> [args...] — spec is a plain executable path or a
 # "jar:<apksigner.jar>:<java>" triplet produced by find_apksigner.
 run_apksigner() {
@@ -122,12 +167,14 @@ run_apksigner() {
 sign_apk_release() {
     local input_apk="$1"
     local output_apk="$2"
-    local signer
+    local signer aligned_tmp
     signer=$(find_apksigner || true)
     if [ -z "$signer" ]; then
         echo "[quantanium] FATAL: apksigner not found (looked in ANDROID_HOME, ANDROID_SDK_ROOT, third_party/android_sdk/public, third_party/android_build_tools)" >&2
         exit 1
     fi
+    aligned_tmp="$SCRIPT_DIR/.keys/aligned-release.apk"
+    prepare_aligned_apk "$input_apk" "$aligned_tmp"
     (
         set -a
         # shellcheck disable=SC1091
@@ -136,29 +183,48 @@ sign_apk_release() {
             --ks-key-alias "$keyAlias" \
             --ks-pass "pass:$storePassword" \
             --key-pass "pass:$keyPassword" \
-            --out "$output_apk" "$input_apk"
-    ) || exit 1
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --v4-signing-enabled false \
+            --out "$output_apk" "$aligned_tmp"
+    ) || {
+        rm -f "$aligned_tmp"
+        exit 1
+    }
+    rm -f "$aligned_tmp" "${output_apk}.idsig"
 }
 
 sign_apk_debug() {
     local input_apk="$1"
     local output_apk="$2"
-    local signer
+    local signer aligned_tmp
     signer=$(find_apksigner || true)
+    aligned_tmp="$SCRIPT_DIR/.keys/aligned-debug.apk"
+    prepare_aligned_apk "$input_apk" "$aligned_tmp"
     if [ -z "$signer" ]; then
         # Debug APKs are signed by the Chromium build itself: finalize_apk
         # applies the checked-in build/android/debug.keystore during
         # chrome_public_apk__create. Shipping that output unchanged is safe
         # when no standalone apksigner exists on the runner.
         echo "[quantanium] apksigner not found; keeping the debug signature applied by the Chromium build" >&2
-        cp "$input_apk" "$output_apk"
+        cp "$aligned_tmp" "$output_apk"
+        rm -f "$aligned_tmp"
         return 0
     fi
     run_apksigner "$signer" sign --ks "$SCRIPT_DIR/.keys/debug.keystore" \
         --ks-key-alias androiddebugkey \
         --ks-pass pass:android \
         --key-pass pass:android \
-        --out "$output_apk" "$input_apk" || exit 1
+        --v1-signing-enabled true \
+        --v2-signing-enabled true \
+        --v3-signing-enabled true \
+        --v4-signing-enabled false \
+        --out "$output_apk" "$aligned_tmp" || {
+        rm -f "$aligned_tmp"
+        exit 1
+    }
+    rm -f "$aligned_tmp" "${output_apk}.idsig"
 }
 
 sign_bundle_release() {

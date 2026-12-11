@@ -538,6 +538,13 @@ runs:
           echo "=== siso_output (tail) ==="
           cat "$CKPT_ROOT/diag/siso_output_tail.txt"
         fi
+        if [ -f "$CKPT_ROOT/release/finished.mark" ]; then
+          {
+            echo "### Quantanium Engine APK Ready"
+            echo "- Download the directly installable \`.apk\` from **Releases** (published automatically by **Chromium Publish Release**)."
+            echo "- Do **not** download \`quantanium-ckpt-*\` (17+ GB internal build cache) or raw Actions \`.zip\` archives on Android."
+          } >> "$GITHUB_STEP_SUMMARY" || true
+        fi
         if [ "${{ steps.state.outputs.fatal }}" = "true" ]; then
           exit 1
         fi

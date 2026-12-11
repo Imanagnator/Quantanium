@@ -1,0 +1,47 @@
+From 24fb548b8009d62e424fee9a6142170b0c7d684a Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Fri, 11 Dec 2026 17:47:28 +0000
+Subject: [PATCH] Use Quantanium build code in APK versionCode
+
+---
+ chrome/android/chrome_public_apk_tmpl.gni | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/chrome/android/chrome_public_apk_tmpl.gni b/chrome/android/chrome_public_apk_tmpl.gni
+index 1f3bd38..be06b03 100644
+--- a/chrome/android/chrome_public_apk_tmpl.gni
++++ b/chrome/android/chrome_public_apk_tmpl.gni
+@@ -30,6 +30,9 @@ declare_args() {
+   } else if (android_channel != "default") {
+     chrome_public_manifest_package += "." + android_channel
+   }
++
++  # Optional monotonic Android versionCode override supplied by Quantanium.
++  quantanium_version_code = ""
+ }
+ 
+ chrome_public_test_manifest_package = "org.chromium.chrome.tests"
+@@ -171,6 +174,9 @@ template("chrome_common_apk_or_module_tmpl") {
+   if (defined(invoker.version_code)) {
+     _version_code = invoker.version_code
+   }
++  if (quantanium_version_code != "" && !_is_test) {
++    _version_code = quantanium_version_code
++  }
+ 
+   if (defined(invoker.manifest_package)) {
+     _manifest_package = invoker.manifest_package
+@@ -243,7 +249,9 @@ template("chrome_common_apk_or_module_tmpl") {
+       version_code = _version_code
+     }
+     if (defined(invoker.expected_android_manifest)) {
+-      if (android_64bit_target_cpu) {
++      if (quantanium_version_code != "" && !_is_test) {
++        _version_code_offset = quantanium_version_code
++      } else if (android_64bit_target_cpu) {
+         _version_code_offset = chrome_32_version_code
+       } else {
+         _version_code_offset = chrome_version_code
+-- 
+2.39.5
+

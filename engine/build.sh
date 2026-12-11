@@ -95,6 +95,26 @@ load_quantanium_version() {
 
 load_quantanium_version
 
+compute_apk_version_code() {
+    # Advances monotonically above Chromium's 159.0.8154.58 default (815405874)
+    # whenever QUANTANIUM_BUILD_CODE, GITHUB_RUN_NUMBER, or CHROMIUM_PIN changes,
+    # ensuring Android/HyperOS package installers perform clean in-place updates.
+    local major minor build patch seq run_num abi_offset base
+    IFS='.' read -r major minor build patch <<< "$CHROMIUM_PIN"
+    build=$((10#${build:-8154}))
+    patch=$((10#${patch:-0}))
+    run_num=$((10#${GITHUB_RUN_NUMBER:-0}))
+    seq=$(( QUANTANIUM_BUILD_CODE + run_num ))
+    if [ "$seq" -gt 499 ]; then
+        seq=499
+    fi
+    abi_offset=$(( ABI_DIGIT - 1 ))
+    base=$(( 900000000 + (build - 8000) * 250000 + patch * 1000 ))
+    echo $(( base + seq * 2 + abi_offset ))
+}
+
+QUANTANIUM_APK_VERSION_CODE=$(compute_apk_version_code)
+
 write_gn_args() {
     local out_args="$SRC_DIR/out/Default/args.gn"
     local tmp_args="$CHROMIUM_ROOT/.tmp/args.gn.new"
@@ -112,6 +132,7 @@ write_gn_args() {
         echo ""
         echo "# Generated per-build metadata (Quantanium v${QUANTANIUM_VERSION} b${QUANTANIUM_BUILD_CODE})"
         echo "android_channel = \"$([ "$ENGINE_BUILD_MODE" = "debug" ] && echo dev || echo stable)\""
+        echo "quantanium_version_code = \"${QUANTANIUM_APK_VERSION_CODE}\""
     } >> "$tmp_args"
 
     if [ ! -f "$out_args" ] || ! cmp -s "$tmp_args" "$out_args"; then
@@ -427,9 +448,19 @@ if [ "$QUANTANIUM_KIND" = "apk" ]; then
     else
         sign_apk_debug "$RAW_OUT" "$OUT_PATH"
     fi
+    rm -f "${RELEASE_DIR}"/*.apk.idsig
+    if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
+        "$AAPT2" dump badging "$OUT_PATH" | head -n 5 | tee "$DIAG_DIR/badging.txt" || true
+    fi
+    ZIPALIGN=$(find_zipalign || true)
+    if [ -n "$ZIPALIGN" ] && [ -x "$ZIPALIGN" ]; then
+        if ! "$ZIPALIGN" -c -P 16 4 "$OUT_PATH" >/dev/null 2>&1; then
+            "$ZIPALIGN" -c 4 "$OUT_PATH" >/dev/null
+        fi
+    fi
     APKSIGNER=$(find_apksigner || true)
     if [ -n "$APKSIGNER" ]; then
-        run_apksigner "$APKSIGNER" verify --print-certs "$OUT_PATH" | tee "$DIAG_DIR/cert.txt"
+        run_apksigner "$APKSIGNER" verify --min-sdk-version 29 --print-certs "$OUT_PATH" | tee "$DIAG_DIR/cert.txt"
     fi
 else
     RAW_OUT="$SRC_DIR/out/Default/apks/ChromePublic.aab"
