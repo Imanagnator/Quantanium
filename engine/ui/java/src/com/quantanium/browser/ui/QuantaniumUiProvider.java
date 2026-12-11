@@ -4,19 +4,24 @@
 package com.quantanium.browser.ui;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import androidx.annotation.NonNull;
-import androidx.core.graphics.Insets;
+import androidx.annotation.Nullable;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import com.quantanium.browser.api.QuantaniumCore;
@@ -25,6 +30,7 @@ import com.quantanium.browser.api.UiProvider;
 
 public final class QuantaniumUiProvider implements UiProvider {
   private static final String DOCK_TAG = "quantanium_opera_dock";
+  private static final int DOCK_BASE_MARGIN_DP = 12;
   private volatile QuantaniumCore mCore;
 
   @Override
@@ -38,6 +44,7 @@ public final class QuantaniumUiProvider implements UiProvider {
     if (core == null || activity.isFinishing() || activity.isDestroyed()) {
       return;
     }
+    hideNavigationBar(activity);
     ViewGroup content = activity.findViewById(android.R.id.content);
     if (content == null || content.findViewWithTag(DOCK_TAG) != null) {
       return;
@@ -135,6 +142,12 @@ public final class QuantaniumUiProvider implements UiProvider {
             dock.post(applyTheme);
           }
         };
+    ViewTreeObserver.OnWindowFocusChangeListener rehideOnFocus =
+        hasFocus -> {
+          if (hasFocus && !activity.isFinishing() && !activity.isDestroyed()) {
+            hideNavigationBar(activity);
+          }
+        };
     dock.addOnAttachStateChangeListener(
         new View.OnAttachStateChangeListener() {
           @Override
@@ -146,10 +159,14 @@ public final class QuantaniumUiProvider implements UiProvider {
             UiPrefs.prefs(activity).registerOnSharedPreferenceChangeListener(prefListener);
             applyTheme.run();
             updateCount.run();
+            hideNavigationBar(activity);
+            applyDockInsets(v, null);
+            v.getViewTreeObserver().addOnWindowFocusChangeListener(rehideOnFocus);
           }
 
           @Override
           public void onViewDetachedFromWindow(@NonNull View v) {
+            v.getViewTreeObserver().removeOnWindowFocusChangeListener(rehideOnFocus);
             if (subHolder[0] != null) {
               subHolder[0].dispose();
               subHolder[0] = null;
@@ -162,24 +179,69 @@ public final class QuantaniumUiProvider implements UiProvider {
         new FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
     lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-    int baseMargin = dp(activity, 12);
     int sideMargin = dp(activity, 6);
     lp.leftMargin = sideMargin;
     lp.rightMargin = sideMargin;
-    lp.bottomMargin = baseMargin;
+    lp.bottomMargin = dp(activity, DOCK_BASE_MARGIN_DP);
 
     ViewCompat.setOnApplyWindowInsetsListener(
         dock,
         (v, insets) -> {
-          Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
-          FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) v.getLayoutParams();
-          params.bottomMargin = baseMargin + bars.bottom;
-          v.setLayoutParams(params);
+          applyDockInsets(v, insets);
           return insets;
         });
 
     content.addView(dock, lp);
     ViewCompat.requestApplyInsets(dock);
+  }
+
+  /**
+   * The Android system navigation bar is drawn by the OS on top of the app
+   * window, so in three-button mode its buttons float over the lower half of
+   * the dock and steal taps meant for the dock controls. Quantanium carries
+   * its own navigation controls on the same screen edge, so keep the OS bar
+   * hidden while the dock is on screen. A swipe up from the bottom edge still
+   * reveals it transiently (sticky behaviour), and it returns whenever the
+   * browser loses focus to another app. Chromium's own fullscreen handling is
+   * unaffected because it drives the same controller when it needs it.
+   */
+  private static void hideNavigationBar(@NonNull Activity activity) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+      // No WindowInsetsController before R; the inset-aware dock margin below
+      // still keeps the dock clear of the OS bar on those devices.
+      return;
+    }
+    WindowInsetsController controller = activity.getWindow().getInsetsController();
+    if (controller == null) {
+      return;
+    }
+    controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+    controller.hide(WindowInsets.Type.navigationBars());
+  }
+
+  /**
+   * Insets dispatched down Chromium's view tree are normally consumed by the
+   * browser's own root view before they reach the dock (the dock is attached
+   * as a late sibling), so the dispatched value can be all zeros even while
+   * the system bar is visible. Cross-check the authoritative window-root
+   * insets and keep the dock above whatever system chrome is on screen.
+   */
+  private static void applyDockInsets(@NonNull View dock, @Nullable WindowInsetsCompat dispatched) {
+    int bottom =
+        dispatched != null
+            ? dispatched.getInsets(WindowInsetsCompat.Type.systemBars()).bottom
+            : 0;
+    WindowInsetsCompat root = ViewCompat.getRootWindowInsets(dock);
+    if (root != null) {
+      bottom = Math.max(bottom, root.getInsets(WindowInsetsCompat.Type.systemBars()).bottom);
+    }
+    FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) dock.getLayoutParams();
+    int target = dp(dock.getContext(), DOCK_BASE_MARGIN_DP) + bottom;
+    if (params == null || params.bottomMargin == target) {
+      return;
+    }
+    params.bottomMargin = target;
+    dock.setLayoutParams(params);
   }
 
   private static Button dockButton(
@@ -238,9 +300,9 @@ public final class QuantaniumUiProvider implements UiProvider {
     return v;
   }
 
-  private static int dp(@NonNull Activity activity, int value) {
+  private static int dp(@NonNull Context context, int value) {
     return (int)
         TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP, value, activity.getResources().getDisplayMetrics());
+            TypedValue.COMPLEX_UNIT_DIP, value, context.getResources().getDisplayMetrics());
   }
 }
