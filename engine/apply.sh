@@ -20,6 +20,7 @@ if [ "${#quantanium_patches[@]}" -gt 0 ]; then
     export GIT_AUTHOR_EMAIL="${GIT_AUTHOR_EMAIL:-builder@quantanium.local}"
     export GIT_COMMITTER_NAME="${GIT_COMMITTER_NAME:-Quantanium Builder}"
     export GIT_COMMITTER_EMAIL="${GIT_COMMITTER_EMAIL:-builder@quantanium.local}"
+    mkdir -p .quantanium-applied
     for patch in "${quantanium_patches[@]}"; do
         if ! git -c user.name="$GIT_COMMITTER_NAME" -c user.email="$GIT_COMMITTER_EMAIL" \
             am -3 --whitespace=nowarn "$patch"; then
@@ -27,6 +28,7 @@ if [ "${#quantanium_patches[@]}" -gt 0 ]; then
             git am --abort || true
             exit 1
         fi
+        cp "$patch" ".quantanium-applied/$(basename "$patch")"
     done
     echo "[quantanium] core patches applied: ${#quantanium_patches[@]}"
 else

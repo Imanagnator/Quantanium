@@ -79,6 +79,19 @@ def cmd_copy(args) -> None:
     print(f'[quantanium] {args.label} refreshed: {changed}')
 
 
+def sync_applied_records(src_dir: str, patches) -> None:
+    applied_dir = os.path.join(src_dir, '.quantanium-applied')
+    os.makedirs(applied_dir, exist_ok=True)
+    wanted = set()
+    for p in patches:
+        name = os.path.basename(p)
+        wanted.add(name)
+        copy_file(p, os.path.join(applied_dir, name))
+    for existing in os.listdir(applied_dir):
+        if existing.endswith('.patch') and existing not in wanted:
+            os.remove(os.path.join(applied_dir, existing))
+
+
 def cmd_refresh(args) -> None:
     patches = patch_files(args.patches)
     paths = touched_paths(patches)
@@ -91,17 +104,6 @@ def cmd_refresh(args) -> None:
             if os.path.isfile(cached):
                 copy_file(cached, os.path.join(tmp, rel))
             else:
-                # The pristine snapshot cache only contains paths that were
-                # touched by patches at the time of the last fresh checkout
-                # (cmd_save runs once, there). A newly added patch that edits
-                # a path no earlier patch touches has no cached pristine copy;
-                # seed the working repo from the live tree instead. For such
-                # first-touch paths the live file IS the pristine upstream
-                # content (nothing else ever modified it), so the patch applies
-                # exactly as it would on a fresh checkout. NOTE: re-editing a
-                # patch that touches only new paths will NOT re-apply after
-                # the first refresh - add a fresh cache entry or the patch
-                # must be written against the already-patched state.
                 live = os.path.join(args.src, rel)
                 if os.path.isfile(live):
                     copy_file(live, os.path.join(tmp, rel))
@@ -127,51 +129,125 @@ def cmd_refresh(args) -> None:
         for rel in paths:
             patched = os.path.join(tmp, rel)
             live = os.path.join(args.src, rel)
-            if os.path.isfile(patched) and not same_file(patched, live):
-                copy_file(patched, live)
+            if os.path.isfile(patched):
+                if not same_file(patched, live):
+                    copy_file(patched, live)
+                    updated += 1
+            elif os.path.exists(live):
+                os.remove(live)
                 updated += 1
+        sync_applied_records(args.src, patches)
         print(f'[quantanium] patch refresh complete: {updated} files updated')
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _try_reverse_patch_bytes(tmp: str, patch_bytes: bytes) -> bool:
+    chk = subprocess.run(
+        ['git', 'apply', '-R', '--check', '--whitespace=nowarn', '-'],
+        cwd=tmp, input=patch_bytes, capture_output=True)
+    if chk.returncode != 0:
+        return False
+    app = subprocess.run(
+        ['git', 'apply', '-R', '--whitespace=nowarn', '-'],
+        cwd=tmp, input=patch_bytes, capture_output=True)
+    return app.returncode == 0
 
 
 def cmd_ensure(args) -> None:
     """Idempotently guarantee every patch is applied to the live tree.
 
     Used on resumed trees, where the pristine snapshot cache is not part of
-    the checkpoint (pack-checkpoint.sh packs only src/). For each patch:
-    if reverse-applying it checks out clean, the post-image is already in
-    the tree and it is skipped; otherwise it must forward-apply, or the
-    tree state is inconsistent with the patch set and the build stops.
+    the checkpoint (pack-checkpoint.sh packs only src/). Operates inside a
+    tiny sandbox containing only files touched by the patch set so that:
+      1. Stacked overlapping patches (e.g. 0010 on top of 0004) are cleanly
+         peeled in reverse order before forward-applying all patches;
+      2. Previously applied patches modified in a later commit (recorded in
+         .quantanium-applied/ or pre-© checkpoints) upgrade cleanly; and
+      3. Untouched files on the live tree keep their exact Siso mtimes.
     """
     patches = patch_files(args.patches)
     if not patches:
         fatal(f'no *.patch files found in {args.patches!r}; refusing to '
               'silently continue with an empty patch set')
-    applied = 0
-    skipped = 0
-    for p in patches:
-        name = os.path.basename(p)
-        rev = subprocess.run(
-            ['git', 'apply', '-R', '--check', '--whitespace=nowarn',
-             os.path.abspath(p)],
-            cwd=args.src, capture_output=True, text=True)
-        if rev.returncode == 0:
-            skipped += 1
-            continue
-        fwd = subprocess.run(
-            ['git', 'apply', '--check', '--whitespace=nowarn',
-             os.path.abspath(p)],
-            cwd=args.src, capture_output=True, text=True)
-        if fwd.returncode != 0:
-            fatal(f'ensure failed on {name}: patch is neither already '
-                  f'applied nor applicable to this tree: {fwd.stderr.strip()}')
-        subprocess.run(
-            ['git', 'apply', '--whitespace=nowarn', os.path.abspath(p)],
-            cwd=args.src, check=True)
-        applied += 1
-    print(f'[quantanium] patch ensure complete: {applied} applied, '
-          f'{skipped} already applied')
+    paths = touched_paths(patches)
+    applied_dir = os.path.join(args.src, '.quantanium-applied')
+    tmp = os.path.join(args.src, 'out', 'quantanium-ensure-work')
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp, exist_ok=True)
+    try:
+        for rel in paths:
+            live = os.path.join(args.src, rel)
+            if os.path.isfile(live):
+                copy_file(live, os.path.join(tmp, rel))
+
+        env = dict(os.environ)
+        env.update({
+            'GIT_AUTHOR_NAME': 'quantanium',
+            'GIT_AUTHOR_EMAIL': 'quantanium@localhost',
+            'GIT_COMMITTER_NAME': 'quantanium',
+            'GIT_COMMITTER_EMAIL': 'quantanium@localhost',
+        })
+        subprocess.run(['git', 'init', '-q'], cwd=tmp, env=env, check=True)
+        subprocess.run(['git', 'add', '-A'], cwd=tmp, env=env, check=True)
+        subprocess.run(['git', 'commit', '-q', '--allow-empty', '-m', 'checkpoint'],
+                       cwd=tmp, env=env, check=True)
+
+        skipped = 0
+        for p in reversed(patches):
+            name = os.path.basename(p)
+            candidates = []
+            with open(p, 'rb') as fh:
+                cur_bytes = fh.read()
+            candidates.append(cur_bytes)
+            saved = os.path.join(applied_dir, name)
+            if os.path.isfile(saved):
+                with open(saved, 'rb') as fh:
+                    saved_bytes = fh.read()
+                if saved_bytes != cur_bytes:
+                    candidates.append(saved_bytes)
+            if 'Copyright ©'.encode('utf-8') in cur_bytes:
+                candidates.append(
+                    cur_bytes.replace('Copyright ©'.encode('utf-8'),
+                                      'Copyright (C)'.encode('utf-8')))
+
+            for cand in candidates:
+                if _try_reverse_patch_bytes(tmp, cand):
+                    skipped += 1
+                    break
+
+        applied = 0
+        for p in patches:
+            name = os.path.basename(p)
+            ap = os.path.abspath(p)
+            fwd = subprocess.run(
+                ['git', 'apply', '--check', '--whitespace=nowarn', ap],
+                cwd=tmp, capture_output=True, text=True)
+            if fwd.returncode != 0:
+                fatal(f'ensure failed on {name}: patch is neither already '
+                      f'applied nor applicable to this tree: {fwd.stderr.strip()}')
+            subprocess.run(
+                ['git', 'apply', '--whitespace=nowarn', ap],
+                cwd=tmp, check=True)
+            applied += 1
+
+        updated = 0
+        for rel in paths:
+            patched = os.path.join(tmp, rel)
+            live = os.path.join(args.src, rel)
+            if os.path.isfile(patched):
+                if not same_file(patched, live):
+                    copy_file(patched, live)
+                    updated += 1
+            elif os.path.exists(live):
+                os.remove(live)
+                updated += 1
+
+        sync_applied_records(args.src, patches)
+        print(f'[quantanium] patch ensure complete: {applied} verified/applied '
+              f'({skipped} peeled), {updated} files updated')
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def main() -> None:
