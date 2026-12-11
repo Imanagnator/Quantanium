@@ -1,0 +1,36 @@
+From f85ab5b63276c9c401927564fc57d5b8c029726d Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Fri, 11 Dec 2026 04:09:50 +0000
+Subject: [PATCH] Disable the Discover feed surface
+
+The Discover feed depends on Google's feed backend and Chrome API keys
+that unbranded Quantanium builds do not ship, so the NTP feed can only
+ever render the "Can't refresh Discover" error card. Make
+FeedService::IsEnabled() return false unconditionally, which routes the
+NTP through the same hide-the-feed path Chromium uses when
+kEnableSnippets is false and makes background feed refresh tasks a no-op.
+---
+ components/feed/core/v2/public/feed_service.cc | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/components/feed/core/v2/public/feed_service.cc b/components/feed/core/v2/public/feed_service.cc
+index 6eafd73..37a9a37 100644
+--- a/components/feed/core/v2/public/feed_service.cc
++++ b/components/feed/core/v2/public/feed_service.cc
+@@ -334,7 +334,12 @@ const std::string& FeedService::GetFeedLaunchCuiMetadata() const {
+ 
+ // static
+ bool FeedService::IsEnabled(const PrefService& pref_service) {
+-  return pref_service.GetBoolean(feed::prefs::kEnableSnippets);
++  // Quantanium: the Discover feed is served by Google and needs Chrome API
++  // keys plus phone-home traffic that an unbranded self-built binary does not
++  // have, so it can only ever show the "Can't refresh Discover" error card.
++  // Turn the surface off unconditionally instead of following kEnableSnippets,
++  // which also skips background feed refresh tasks.
++  return false;
+ }
+ 
+ // static
+-- 
+2.47.3
+
