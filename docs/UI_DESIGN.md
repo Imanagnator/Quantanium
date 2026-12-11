@@ -1,28 +1,20 @@
-# Quantanium UI Design (Opera-Inspired, Chromium Native)
+# Quantanium UI Design (Native Chromium UI + Quantanium Tools)
 
-**Quantanium** compiles its Opera-inspired Material Design 3 mobile UI directly inside **Chromium (`engine/ui/`, GN target `//quantanium/ui:ui_java`)** — there is **no separate WebView shell APK**.
+**Quantanium** uses **pure native Chromium Android Material 3 UI** compiled directly from Chromium 159 (`engine/`), without a custom floating dock overlay or custom edge-to-edge inset overrides.
 
-## Floating Bottom Dock (`QuantaniumUiProvider`)
+## Native Extensions Integration (`0014` + `engine/ui/`)
 
-Docked edge-to-edge above system navigation bars via `WindowInsetsCompat.Type.systemBars()`:
+Quantanium integrates its `.crx` / `.zip` package installer directly inside Chromium's native Extensions surfaces via `QuantaniumHooks` (`engine/api/`) and `QuantaniumUiProvider` + `ExtensionFilePickerFragment` (`engine/ui/`):
 
-- **Back (`←`) & Forward (`→`)** — `48dp` touch targets wired directly to Chromium `NavigationApi`.
-- **Search / Speed Dial Pill (`Q Search / Dial`)** — opens `QuickJumpDialog` with:
-  - Smart URL/Search input with **Clipboard `Paste & Go`** chip and one-tap **Search Engine switcher** (`DuckDuckGo`, `Google`, `Brave`, `Startpage`, `Bing`, `Wikipedia`, `GitHub`).
-  - Quick navigation chips (`Go`, `Reload`, `+ Tab`, `+ Private`, `☆ Save` bookmark).
-  - Customizable **Speed Dial** grid (add custom tiles, long-press to remove, restore defaults) persisted locally in `SharedPreferences`.
-- **Tabs Counter (`1`)** — live tab count via `TabModelObserver`, opening `TabSwitcherDialog` with:
-  - Segmented filter pills: **All**, **Regular**, **Private**.
-  - `+ New Tab` and `+ Private` actions, active highlight border, and per-tab close button.
-- **Desktop Extensions (`Ext`)** — opens `ExtensionsSheetDialog` with:
-  - One-tap access to **Chrome Web Store**, **Opera Add-ons**, and **Microsoft Edge Add-ons**.
-  - `+ Install CRX / ZIP` via zero-permission Android SAF picker (`ExtensionFilePickerFragment`).
-  - Live enable/disable toggle, pin/unpin, incognito permission, extension options, and one-tap popup launcher.
-- **Quantanium Hub (`☰`)** — opens `BrowserMenuDialog` with:
-  - Current page security badge (`HTTPS Verified` / `HTTP (Unencrypted)`), one-tap Bookmark toggle, Android `Share Page`, `+ Private Tab`, and quick links to **Bookmarks** (`BookmarksDialog` with Netscape HTML export via SAF), **History** (`chrome://history`), **Downloads** (`chrome://downloads`), and **Chrome Settings** (`chrome://settings`).
-  - Live appearance theme switcher: **Dark**, **AMOLED**, and **Light** (repaints dock and sheets immediately).
-  - Default search engine selector.
+- **Extensions Toolbar Menu (`extensions_menu_footer.xml` → `ExtensionsMenuCoordinator`):**
+  - Adds a native **Install CRX / ZIP** control row using `@style/ExtensionsMenuControlRow` alongside *Discover more extensions* and *Manage extensions* (visible in both zero-state and active-state).
+- **3-Dot App Menu (`AppMenuPropertiesDelegateImpl` → `⋮ → Extensions`):**
+  - Adds **Install CRX / ZIP** directly inside Chromium's native Extensions submenu (`ChromeTabbedActivity`).
+- **Zero-Permission SAF Picker & Installer:**
+  - Selecting **Install CRX / ZIP** opens Android's Storage Access Framework document picker (`Intent.ACTION_OPEN_DOCUMENT` filtered for `.crx` and `.zip`), stages the package in app cache, installs it through Chromium's JNI `ExtensionsImpl` / `extensions_bridge.cc` confirmation dialog, deletes the temporary file immediately afterward, and preserves operation even across `Activity` recreation.
 
-## License & Attribution
+## Native License & Author Attribution (`0015`)
 
-All UI source files in `engine/ui/` carry `Copyright (C) 2026 Tamal Mitra` and `SPDX-License-Identifier: GPL-3.0-only`, and render visible in-app author attribution (`Quantanium • © 2026 Tamal Mitra • GPL-3.0-only`) enforced by `engine/tools/license_audit.py`.
+- **Settings → About (`about_chrome_preferences.xml`):** Displays a `LongClickCopySummaryPreference` row showing `Quantanium Browser` / `Created by Tamal Mitra • Licensed under GNU GPL-3.0-only (Section 7 attribution preserved)`.
+- **Settings → About → Legal information (`legal_information_preferences.xml`):** Displays the full copyright notice (`Copyright (C) 2026 Tamal Mitra`) and a direct `HyperlinkPreference` link to `https://github.com/Imanagnator/Quantanium`.
+- Verified in CI by `engine/tools/license_audit.py`.

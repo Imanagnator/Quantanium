@@ -1,0 +1,70 @@
+From 5f2fc3d8bce545817d81d0d9074f051d93311272 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Fri, 11 Dec 2026 12:12:06 +0000
+Subject: [PATCH] Add Quantanium attribution to About settings
+
+---
+ .../java/res/xml/about_chrome_preferences.xml     |  4 ++++
+ .../res/xml/legal_information_preferences.xml     |  8 ++++++++
+ .../ui/android/strings/android_chrome_strings.grd | 15 +++++++++++++++
+ 3 files changed, 27 insertions(+)
+
+diff --git a/chrome/android/java/res/xml/about_chrome_preferences.xml b/chrome/android/java/res/xml/about_chrome_preferences.xml
+index fb1dfed..b13797b 100644
+--- a/chrome/android/java/res/xml/about_chrome_preferences.xml
++++ b/chrome/android/java/res/xml/about_chrome_preferences.xml
+@@ -16,4 +16,8 @@ found in the LICENSE file.
+         android:fragment="org.chromium.chrome.browser.about_settings.LegalInformationSettings"
+         android:key="legal_information"
+         android:title="@string/legal_information_title" />
++    <org.chromium.chrome.browser.about_settings.LongClickCopySummaryPreference
++        android:key="quantanium_attribution"
++        android:title="@string/quantanium_about_title"
++        android:summary="@string/quantanium_about_summary" />
+ </PreferenceScreen>
+diff --git a/chrome/android/java/res/xml/legal_information_preferences.xml b/chrome/android/java/res/xml/legal_information_preferences.xml
+index 32067c1..3e03a43 100644
+--- a/chrome/android/java/res/xml/legal_information_preferences.xml
++++ b/chrome/android/java/res/xml/legal_information_preferences.xml
+@@ -24,4 +24,12 @@ found in the LICENSE file.
+         android:key="privacy_policy"
+         android:title="@string/privacy_policy_title"
+         app:url="@string/google_privacy_policy_url" />
++    <org.chromium.chrome.browser.about_settings.LongClickCopySummaryPreference
++        android:key="quantanium_legal_attribution"
++        android:title="@string/quantanium_about_title"
++        android:summary="@string/quantanium_legal_summary" />
++    <org.chromium.chrome.browser.about_settings.HyperlinkPreference
++        android:key="quantanium_source_repo"
++        android:title="@string/quantanium_source_title"
++        app:url="@string/quantanium_source_url" />
+ </PreferenceScreen>
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index c3af843..bdb606d 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -2310,6 +2310,21 @@ Your Google account may have other forms of browsing history like searches and a
+       <message name="IDS_LEGAL_INFORMATION_TITLE" desc="Title for legal information [CHAR_LIMIT=32]">
+         Legal information
+       </message>
++      <message name="IDS_QUANTANIUM_ABOUT_TITLE" desc="Title for Quantanium attribution preference." translateable="false">
++        Quantanium Browser
++      </message>
++      <message name="IDS_QUANTANIUM_ABOUT_SUMMARY" desc="Summary for Quantanium attribution preference." translateable="false">
++        Created by Tamal Mitra • Licensed under GNU GPL-3.0-only (Section 7 attribution preserved)
++      </message>
++      <message name="IDS_QUANTANIUM_LEGAL_SUMMARY" desc="Summary for Quantanium copyright and GPL-3.0 legal notice." translateable="false">
++        Copyright (C) 2026 Tamal Mitra — GNU GPL-3.0-only with Section 7 mandatory author attribution.
++      </message>
++      <message name="IDS_QUANTANIUM_SOURCE_TITLE" desc="Title for Quantanium source repository link." translateable="false">
++        Quantanium Source Code &amp; License
++      </message>
++      <message name="IDS_QUANTANIUM_SOURCE_URL" desc="URL for Quantanium official repository." translateable="false">
++        https://github.com/Imanagnator/Quantanium
++      </message>
+       <message name="IDS_OPEN_SOURCE_LICENSE_TITLE" desc="Title for open source license">
+         Open source licenses
+       </message>
+-- 
+2.39.5
+

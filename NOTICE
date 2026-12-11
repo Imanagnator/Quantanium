@@ -30,9 +30,9 @@ text of the GNU GPL v3.0.
    b) This NOTICE file, the LICENSE file, and CREDITS.md verbatim in any
       source repository or source distribution; and
    c) The Appropriate Legal Notices inside the compiled application UI
-      (including "Quantanium • Created by Tamal Mitra • GPL-3.0" and
-      upstream attribution in Speed Dial, the Desktop Extensions sheet,
-      and release metadata) so end users can always see original author
+      (including "Quantanium Browser" attribution to Tamal Mitra and
+      GNU GPL-3.0-only in Settings -> About & Legal information, plus
+      release metadata) so end users can always see original author
       credit.
 
 3. ANTI-MISREPRESENTATION & MODIFICATION MARKING (GPL-3.0 Section 7(c))

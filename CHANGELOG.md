@@ -3,6 +3,13 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [Unreleased]
+
+### Changed
+- **Pure Native Chromium UI**: Removed the custom floating bottom dock overlay (`QuickJumpDialog`, `TabSwitcherDialog`, `ExtensionsSheetDialog`, `BrowserMenuDialog`, `BookmarksDialog`, `BookmarkStore`, `UiPrefs`) so Quantanium renders native Chromium Android UI cleanly without overlapping the system navigation bar.
+- **Native CRX / ZIP Extension Picker (`0014`)**: Added **Install CRX / ZIP** directly inside Chromium's native Extensions toolbar popup footer (`extensions_menu_footer.xml`) and `⋮ → Extensions` submenu, backed by `QuantaniumHooks` (`engine/api/`) and `ExtensionFilePickerFragment` (`engine/ui/`).
+- **Native About & Legal Attribution (`0015`)**: Added Quantanium copyright and GNU `GPL-3.0-only` Section 7 attribution to Tamal Mitra inside Chromium's native **Settings → About** and **Settings → About → Legal information** screens, verified by `engine/tools/license_audit.py`.
+
 ## [1.0.1] - 2026-12-07
 
 ### Fixed

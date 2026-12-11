@@ -12,10 +12,10 @@ Quantanium ships **zero telemetry**:
 Quantanium only performs network requests initiated by your browsing or installed extensions:
 
 - Pages and media you visit inside Chromium tabs.
-- Search queries submitted to your selected search engine (`DuckDuckGo` by default; configurable to `Google`, `Brave`, `Startpage`, `Bing`, `Wikipedia`, or `GitHub`).
+- Search queries submitted to your selected search engine inside Chromium Settings.
 - Extension store installations or updates you trigger from Chrome Web Store, Opera Add-ons, or Microsoft Edge Add-ons.
 
 ## On-Device Storage
 
-- **Browser profiles, history, cookies, and downloads:** Managed natively by Chromium 159 (`com.quantanium.browser` / `com.quantanium.browser.debug`) and clearable via `chrome://settings`, `chrome://history`, and `chrome://downloads`.
-- **Speed Dial, Bookmarks, Theme & Search Preference (`UiPrefs` / `BookmarkStore`):** Stored strictly on-device in app-private `SharedPreferences` (`quantanium_ui_prefs`) and optionally exported by you as standard Netscape HTML via Android's Storage Access Framework picker.
+- **Browser profiles, history, bookmarks, settings, cookies, and downloads:** Managed natively by Chromium 159 (`com.quantanium.browser` / `com.quantanium.browser.debug`) and clearable via `chrome://settings`, `chrome://history`, and `chrome://downloads`.
+- **Manual `.crx` / `.zip` extension packages (`ExtensionFilePickerFragment`):** Picked via Android's zero-permission Storage Access Framework (`Intent.ACTION_OPEN_DOCUMENT`), copied briefly to app cache for Chromium's installer, and deleted immediately once installation finishes or cancels.

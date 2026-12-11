@@ -6,9 +6,11 @@ import("//build/config/android/rules.gni")
 android_library("api_java") {
   sources = [
     "java/src/com/quantanium/browser/api/ExtensionInfo.java",
+    "java/src/com/quantanium/browser/api/ExtensionPackageInstaller.java",
     "java/src/com/quantanium/browser/api/ExtensionsApi.java",
     "java/src/com/quantanium/browser/api/NavigationApi.java",
     "java/src/com/quantanium/browser/api/QuantaniumCore.java",
+    "java/src/com/quantanium/browser/api/QuantaniumHooks.java",
     "java/src/com/quantanium/browser/api/Subscription.java",
     "java/src/com/quantanium/browser/api/TabInfo.java",
     "java/src/com/quantanium/browser/api/TabsApi.java",

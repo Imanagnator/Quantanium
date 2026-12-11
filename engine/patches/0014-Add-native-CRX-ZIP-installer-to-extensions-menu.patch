@@ -1,0 +1,196 @@
+From fe12b6c53440c72f450a0602242b2bcbd2d84d5b Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Fri, 11 Dec 2026 12:12:06 +0000
+Subject: [PATCH] Add native CRX/ZIP installer to extensions menu
+
+---
+ chrome/android/java/res/values/ids.xml        |  1 +
+ .../chrome/browser/ChromeTabbedActivity.java  |  2 ++
+ .../AppMenuPropertiesDelegateImpl.java        | 14 ++++++++++++++
+ .../res/layout/extensions_menu_footer.xml     | 19 +++++++++++++++++++
+ .../strings/android_chrome_strings.grd        |  3 +++
+ .../browser/toolbar/extensions/BUILD.gn       |  1 +
+ .../extensions/ExtensionsMenuCoordinator.java |  8 ++++++++
+ .../extensions/ExtensionsMenuProperties.java  |  4 ++++
+ .../extensions/ExtensionsMenuViewBinder.java  |  4 ++++
+ 9 files changed, 56 insertions(+)
+
+diff --git a/chrome/android/java/res/values/ids.xml b/chrome/android/java/res/values/ids.xml
+index 7714c85..882e0d3 100644
+--- a/chrome/android/java/res/values/ids.xml
++++ b/chrome/android/java/res/values/ids.xml
+@@ -250,6 +250,7 @@ found in the LICENSE file.
+     <item type="id" name="homepage_menu_id" />
+     <item type="id" name="icon_row_menu_id" />
+     <item type="id" name="info_menu_id" />
++    <item type="id" name="install_extension_package_menu_id" />
+     <item type="id" name="lens_overlay_menu_id" />
+     <item type="id" name="listen_to_feed_id" />
+     <item type="id" name="manage_all_windows_menu_id" />
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+index 9d23848..51ef19a 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/ChromeTabbedActivity.java
+@@ -4868,6 +4868,8 @@ public class ChromeTabbedActivity extends ChromeActivity implements PreAttachInt
+             getTabCreator(getCurrentTabModel().isIncognito())
+                     .createNewTab(params, TabLaunchType.FROM_CHROME_UI, currentTab);
+             RecordUserAction.record("MobileMenuChromeWebstore");
++        } else if (id == R.id.install_extension_package_menu_id) {
++            com.quantanium.browser.api.QuantaniumHooks.promptInstallExtensionPackage(this);
+         } else if (id == R.id.close_all_tabs_menu_id) {
+             boolean allowUndo = TabClosureParamsUtils.shouldAllowUndo(triggeringMotion);
+ 
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/appmenu/AppMenuPropertiesDelegateImpl.java b/chrome/android/java/src/org/chromium/chrome/browser/app/appmenu/AppMenuPropertiesDelegateImpl.java
+index e9e78b6..4ad57df 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/app/appmenu/AppMenuPropertiesDelegateImpl.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/app/appmenu/AppMenuPropertiesDelegateImpl.java
+@@ -577,6 +577,7 @@ public abstract class AppMenuPropertiesDelegateImpl implements AppMenuProperties
+         submenuItems.add(buildExtensionsMenuItem(/* showIcon= */ false));
+         submenuItems.add(buildManageExtensionsItem());
+         submenuItems.add(buildChromeWebstoreItem());
++        submenuItems.add(buildInstallExtensionPackageItem());
+ 
+         return new ListItem(
+                 shouldShowIconBeforeItem()
+@@ -639,6 +640,19 @@ public abstract class AppMenuPropertiesDelegateImpl implements AppMenuProperties
+                 /* showIcon= */ false);
+     }
+ 
++    private ListItem buildInstallExtensionPackageItem() {
++        assert shouldShowExtensionsItem();
++        return AppMenuItemUtils.createStandardListItem(
++                AppMenuItemUtils.buildModelForStandardMenuItem(
++                        mContext,
++                        getAppMenuItemTheme(),
++                        R.id.install_extension_package_menu_id,
++                        R.string.extensions_menu_install_package,
++                        Resources.ID_NULL,
++                        isMenuIconAtStart()),
++                /* showIcon= */ false);
++    }
++
+     /** Build the PropertyModel for the reload/stop action. */
+     protected PropertyModel buildReloadModel(@Nullable Tab currentTab) {
+         PropertyModel reloadButton =
+diff --git a/chrome/browser/ui/android/extensions/java/res/layout/extensions_menu_footer.xml b/chrome/browser/ui/android/extensions/java/res/layout/extensions_menu_footer.xml
+index 861c819..6fbee84 100644
+--- a/chrome/browser/ui/android/extensions/java/res/layout/extensions_menu_footer.xml
++++ b/chrome/browser/ui/android/extensions/java/res/layout/extensions_menu_footer.xml
+@@ -56,6 +56,25 @@ found in the LICENSE file.
+ 
+     </LinearLayout>
+ 
++    <LinearLayout
++        android:id="@+id/extensions_menu_install_package_button"
++        style="@style/ExtensionsMenuControlRow"
++        tools:ignore="UseCompoundDrawables"
++        android:paddingHorizontal="@dimen/extensions_menu_horizontal_padding" >
++
++        <ImageView
++            android:id="@+id/install_package_icon"
++            style="@style/ExtensionsMenuControlIcon"
++            android:src="@drawable/chrome_extension"
++            android:importantForAccessibility="no" />
++
++        <TextView
++            android:id="@+id/install_package_text"
++            style="@style/ExtensionsMenuControlText"
++            android:text="@string/extensions_menu_install_package" />
++
++    </LinearLayout>
++
+     <LinearLayout
+         android:id="@+id/extensions_menu_manage_extensions_button"
+         style="@style/ExtensionsMenuControlRow"
+diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+index 40d0079..c3af843 100644
+--- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
++++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
+@@ -4563,6 +4563,9 @@ To change this setting, <ph name="BEGIN_LINK">BEGIN_LINK</ph>delete the Chrome d
+       <message name="IDS_MENU_CHROME_WEBSTORE" desc="Menu item for opening the chrome webstore that allows the user to install extensions. [CHAR_LIMIT=27]">
+         Visit Chrome Web Store
+       </message>
++      <message name="IDS_EXTENSIONS_MENU_INSTALL_PACKAGE" desc="Menu item for installing an extension from a local CRX or ZIP package file." translateable="false">
++        Install CRX / ZIP
++      </message>
+       <message name="IDS_CHROME_HISTORY" desc="Menu item for opening the CCT history page. [CHAR_LIMIT=27]">
+         Chrome history
+       </message>
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/BUILD.gn b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/BUILD.gn
+index 259b465..b4a9d6d 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/BUILD.gn
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/BUILD.gn
+@@ -81,6 +81,7 @@ android_library("java") {
+     "//components/url_formatter/android:url_formatter_java",
+     "//components/user_prefs/android:java",
+     "//content/public/android:content_java",
++    "//quantanium/api:api_java",
+     "//third_party/android_deps:material_design_java",
+     "//third_party/androidx:androidx_annotation_annotation_java",
+     "//third_party/androidx:androidx_appcompat_appcompat_java",
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuCoordinator.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuCoordinator.java
+index 3452712..9b53029 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuCoordinator.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuCoordinator.java
+@@ -13,6 +13,8 @@ import android.os.Looper;
+ import android.view.LayoutInflater;
+ import android.view.View;
+ 
++import com.quantanium.browser.api.QuantaniumHooks;
++
+ import androidx.annotation.VisibleForTesting;
+ import androidx.core.widget.ImageViewCompat;
+ import androidx.recyclerview.widget.LinearLayoutManager;
+@@ -334,6 +336,12 @@ public class ExtensionsMenuCoordinator
+                         mMediator.onDiscoverExtensionsClicked();
+                     }
+                 });
++        mMainPageModel.set(
++                ExtensionsMenuProperties.INSTALL_PACKAGE_CLICK_LISTENER,
++                (view) -> {
++                    mExtensionsMenuButton.dismiss();
++                    QuantaniumHooks.promptInstallExtensionPackage(mWindowAndroid.getActivity().get());
++                });
+         mMainPageModel.set(
+                 ExtensionsMenuProperties.MANAGE_EXTENSIONS_CLICK_LISTENER,
+                 (view) -> {
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuProperties.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuProperties.java
+index d6d5cc7..ead8e0c 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuProperties.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuProperties.java
+@@ -61,6 +61,9 @@ class ExtensionsMenuProperties {
+      * Whether the menu should display the 'zero state' when there are no actions to be shown in the
+      * menu.
+      */
++    public static final WritableObjectPropertyKey<OnClickListener>
++            INSTALL_PACKAGE_CLICK_LISTENER = new WritableObjectPropertyKey<>();
++
+     public static final WritableBooleanPropertyKey IS_ZERO_STATE =
+             new WritableBooleanPropertyKey("IS_ZERO_STATE");
+ 
+@@ -122,6 +125,7 @@ class ExtensionsMenuProperties {
+                 DISCOVER_EXTENSIONS_VISIBLE,
+                 DISMISS_EXTENSION_CLICK_LISTENER,
+                 HOST_ACCESS_REQUESTS,
++                INSTALL_PACKAGE_CLICK_LISTENER,
+                 IS_ZERO_STATE,
+                 MANAGE_EXTENSIONS_CLICK_LISTENER,
+                 MENU_BUTTON_PINNED,
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuViewBinder.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuViewBinder.java
+index 5a94770..dc62161 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuViewBinder.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/extensions/ExtensionsMenuViewBinder.java
+@@ -91,6 +91,10 @@ public class ExtensionsMenuViewBinder {
+             if (resizeCallback != null) {
+                 resizeCallback.run();
+             }
++        } else if (key == ExtensionsMenuProperties.INSTALL_PACKAGE_CLICK_LISTENER) {
++            view.findViewById(R.id.extensions_menu_install_package_button)
++                    .setOnClickListener(
++                            model.get(ExtensionsMenuProperties.INSTALL_PACKAGE_CLICK_LISTENER));
+         } else if (key == ExtensionsMenuProperties.MANAGE_EXTENSIONS_CLICK_LISTENER) {
+             view.findViewById(R.id.extensions_menu_manage_extensions_button)
+                     .setOnClickListener(
+-- 
+2.39.5
+

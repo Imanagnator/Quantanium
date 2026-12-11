@@ -10,12 +10,8 @@ COPYRIGHT = "Copyright (C) 2026 Tamal Mitra"
 SPDX = "SPDX-License-Identifier: GPL-3.0-only"
 
 SOURCE_EXTS = (".java", ".kt", ".cc", ".h", ".py", ".sh", ".gn", ".gni", ".yml", ".yaml")
-UI_ATTRIBUTION_FILES = (
-    "engine/ui/java/src/com/quantanium/browser/ui/BookmarksDialog.java",
-    "engine/ui/java/src/com/quantanium/browser/ui/BrowserMenuDialog.java",
-    "engine/ui/java/src/com/quantanium/browser/ui/ExtensionsSheetDialog.java",
-    "engine/ui/java/src/com/quantanium/browser/ui/QuickJumpDialog.java",
-    "engine/ui/java/src/com/quantanium/browser/ui/TabSwitcherDialog.java",
+NATIVE_ATTRIBUTION_FILES = (
+    "engine/patches/0015-Add-Quantanium-attribution-to-About-settings.patch",
 )
 
 
@@ -51,11 +47,13 @@ def main() -> int:
                 if COPYRIGHT not in head or SPDX not in head:
                     errors.append(f"Missing copyright/SPDX header in {path}")
 
-    for ui_path in UI_ATTRIBUTION_FILES:
-        if os.path.isfile(ui_path):
-            body = open(ui_path, encoding="utf-8", errors="replace").read()
+    for attr_path in NATIVE_ATTRIBUTION_FILES:
+        if not os.path.isfile(attr_path):
+            errors.append(f"Missing native in-app attribution file: {attr_path}")
+        else:
+            body = open(attr_path, encoding="utf-8", errors="replace").read()
             if "Tamal Mitra" not in body or "GPL-3.0-only" not in body:
-                errors.append(f"Missing in-app author attribution in {ui_path}")
+                errors.append(f"Missing in-app author attribution in {attr_path}")
 
     if errors:
         for err in errors:

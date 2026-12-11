@@ -5,22 +5,13 @@ import("//build/config/android/rules.gni")
 
 android_library("ui_java") {
   sources = [
-    "java/src/com/quantanium/browser/ui/BookmarkStore.java",
-    "java/src/com/quantanium/browser/ui/BookmarksDialog.java",
-    "java/src/com/quantanium/browser/ui/BrowserMenuDialog.java",
     "java/src/com/quantanium/browser/ui/ExtensionFilePickerFragment.java",
-    "java/src/com/quantanium/browser/ui/ExtensionsSheetDialog.java",
     "java/src/com/quantanium/browser/ui/QuantaniumUiProvider.java",
-    "java/src/com/quantanium/browser/ui/QuickJumpDialog.java",
-    "java/src/com/quantanium/browser/ui/TabSwitcherDialog.java",
-    "java/src/com/quantanium/browser/ui/UiPrefs.java",
   ]
   deps = [
     "//quantanium/api:api_java",
     "//third_party/androidx:androidx_activity_activity_java",
     "//third_party/androidx:androidx_annotation_annotation_java",
-    "//third_party/androidx:androidx_appcompat_appcompat_java",
-    "//third_party/androidx:androidx_core_core_java",
     "//third_party/androidx:androidx_fragment_fragment_java",
   ]
 }
