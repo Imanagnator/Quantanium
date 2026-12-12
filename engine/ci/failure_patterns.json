@@ -29,10 +29,19 @@
       "recorded_from": "runs 48929084010, 48931088887, 48939047389 (dp(Activity) -> dp(Context), v1.1.0)"
     },
     {
+      "id": "javac-method-does-not-exist",
+      "title": "Called method does not exist in the Android SDK (listener getter)",
+      "match_regex": "error: cannot find symbol[\\s\\S]{0,400}?symbol:\\s+method (get\\w+)\\(\\)",
+      "root_cause": "Method {m1}() does not exist in the Android SDK — most often a listener getter: views store listeners in private ListenerInfo objects and offer no read-back API, so code that tries to fetch the currently installed listener never compiles.",
+      "fix": "Do not guess a listener getter. Reach the object through its real API. Recorded case: CoreImpl.showAppMenu needed the menu button's AppMenuButtonHelper, which lives in a private MenuButton field — solved by Quantanium patch 0020 (adds MenuButton#getAppMenuButtonHelper()) with a performClick() fallback when null.",
+      "prevention": "Method-level API mistakes are not import-level and pass check_java_imports.py by design; verify unusual view APIs against the SDK before pushing, and let the autopsy name the pattern when CI catches one.",
+      "recorded_from": "runs 48965532337, 48970082219 (chrome_java: View.getOnTouchListener())"
+    },
+    {
       "id": "javac-cannot-find-symbol",
       "title": "Java symbol not found during full compilation",
       "match_regex": "error: cannot find symbol|error: package ([\\w.]+) does not exist",
-      "root_cause": "Either (a) the class/package {m1} is not on the target's compile classpath (same as the turbine case: missing GN dep), or (b) the symbol was removed/renamed in the pinned engine tree by an upstream change or a patch.",
+      "root_cause": "Either (a) the symbol is not on the target's compile classpath (missing GN dep — see the AndroidX pattern), or (b) it was removed/renamed in the pinned engine tree by an upstream change or a Quantanium patch. The recorded instance was method-level: View.getOnTouchListener() does not exist in the Android SDK (listeners cannot be read back).",
       "fix": "First run engine/tools/check_java_imports.py — it resolves org.chromium imports against upstream sources and green-build provenance. If the gate passes, the symbol changed upstream: check the pinned tag sources and adapt the call site.",
       "prevention": "check_java_imports.py covers classpath-level misses on every push; upstream symbol changes are caught by chromium-upstream-watch before a pin bump.",
       "recorded_from": "class observed during v1.1.0/v1.1.1 debug cycles"

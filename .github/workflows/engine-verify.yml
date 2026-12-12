@@ -110,7 +110,9 @@ jobs:
           echo "[quantanium] version bump detected:"
           git diff "$BASE" HEAD -- version.properties | grep -E '^[+-](VERSION_|#)' || true
           echo "[quantanium] dispatching Chromium Engine Build (debug/arm64/apk, publish=true)"
-          gh api -X POST "repos/${REPO}/actions/workflows/chromium-build.yml/dispatches" \
-            -f ref=main \
-            -f mode=debug -f arch=arm64 -f kind=apk \
-            -F fresh=false -F publish_release=true
+          # The dispatches endpoint nests inputs under "inputs"; gh api -f
+          # would send them at top level and fail with "Invalid request".
+          jq -n '{ref: "main",
+                  inputs: {mode: "debug", arch: "arm64", kind: "apk",
+                           fresh: false, publish_release: true}}' \
+            | gh api -X POST "repos/${REPO}/actions/workflows/chromium-build.yml/dispatches" --input -

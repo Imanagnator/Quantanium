@@ -1,0 +1,41 @@
+From 2db8015ef9ac1183effd78064504613d9ee6c286 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Sat, 12 Dec 2026 12:18:28 +0000
+Subject: [PATCH] Expose the app menu helper from MenuButton
+
+Quantanium's bridge (quantanium/bridge CoreImpl.showAppMenu) opens the
+real Chromium app menu by triggering the toolbar menu button's
+AppMenuButtonHelper.onEnterKeyPress. The helper is installed via
+MenuButton#setAppMenuButtonHelper but stored in a private field, and the
+Android SDK has no way to read a view's touch listener back, so the
+helper was unreachable from outside the package. Add a nullable getter
+returning the installed helper.
+---
+ .../browser/toolbar/menu_button/MenuButton.java       | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/menu_button/MenuButton.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/menu_button/MenuButton.java
+index c45dd5a..fa10948 100755
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/menu_button/MenuButton.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/menu_button/MenuButton.java
+@@ -88,6 +88,17 @@ public class MenuButton extends FrameLayout implements TintObserver {
+         mMenuImageButton.setAccessibilityDelegate(mAppMenuButtonHelper.getAccessibilityDelegate());
+     }
+ 
++    /**
++     * Quantanium: exposes the app menu helper installed by the toolbar so
++     * bridge code can open the real app menu programmatically (the helper
++     * is otherwise unreachable — it is stored in a private field and only
++     * offered as an OnTouchListener, which the Android SDK cannot read
++     * back). Returns null while no helper is installed.
++     */
++    public @Nullable AppMenuButtonHelper getAppMenuButtonHelper() {
++        return mAppMenuButtonHelper;
++    }
++
+     public ImageButton getImageButton() {
+         return mMenuImageButton;
+     }
+-- 
+2.47.3
+

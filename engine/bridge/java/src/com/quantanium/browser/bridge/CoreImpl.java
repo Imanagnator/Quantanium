@@ -30,6 +30,7 @@ import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelObserver;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabmodel.TabModelUtils;
+import org.chromium.chrome.browser.toolbar.menu_button.MenuButton;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuButtonHelper;
 import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.url.GURL;
@@ -172,9 +173,15 @@ final class CoreImpl implements QuantaniumCore {
           if (button == null || !button.isShown()) {
             return;
           }
-          View.OnTouchListener helper = button.getOnTouchListener();
-          if (helper instanceof AppMenuButtonHelper appMenuHelper) {
-            appMenuHelper.onEnterKeyPress(button);
+          // The helper is stored in a private MenuButton field and the SDK has
+          // no getter for a view's touch listener, so it is only reachable via
+          // the Quantanium patch that adds MenuButton#getAppMenuButtonHelper().
+          AppMenuButtonHelper helper =
+              button instanceof MenuButton
+                  ? ((MenuButton) button).getAppMenuButtonHelper()
+                  : null;
+          if (helper != null) {
+            helper.onEnterKeyPress(button);
           } else {
             button.performClick();
           }
