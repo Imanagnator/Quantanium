@@ -133,6 +133,10 @@ write_gn_args() {
         echo "# Generated per-build metadata (Quantanium v${QUANTANIUM_VERSION} b${QUANTANIUM_BUILD_CODE})"
         echo "android_channel = \"$([ "$ENGINE_BUILD_MODE" = "debug" ] && echo dev || echo stable)\""
         echo "quantanium_version_code = \"${QUANTANIUM_APK_VERSION_CODE}\""
+        # Quantanium releases carry their own version number (version.properties
+        # in this repository); the APK manifest shows it instead of the
+        # Chromium engine version. Consumed by patch 0018 in chrome_public_apk_tmpl.gni.
+        echo "quantanium_version_name = \"${QUANTANIUM_VERSION}\""
     } >> "$tmp_args"
 
     if [ ! -f "$out_args" ] || ! cmp -s "$tmp_args" "$out_args"; then
@@ -426,7 +430,7 @@ fi
 # then died during signing, and was misclassified as deterministic.
 touch "$DIAG_DIR/compile-ok.mark"
 echo "[quantanium] build target $GN_TARGET finished cleanly; packaging outputs..."
-OUT_NAME="Quantanium-v${QUANTANIUM_VERSION}-b${QUANTANIUM_BUILD_CODE}-Chromium-${CHROMIUM_PIN}-${QUANTANIUM_TARGET_CPU}-${ENGINE_BUILD_MODE}.${ARTIFACT_EXT}"
+OUT_NAME="Quantanium-v${QUANTANIUM_VERSION}-b${QUANTANIUM_BUILD_CODE}-${QUANTANIUM_TARGET_CPU}-${ENGINE_BUILD_MODE}.${ARTIFACT_EXT}"
 OUT_PATH="$RELEASE_DIR/$OUT_NAME"
 
 if [ "$QUANTANIUM_KIND" = "apk" ]; then
@@ -484,7 +488,7 @@ fi
 mkdir -p "$RELEASE_DIR/symbols"
 if [ -f "$SRC_DIR/out/Default/apks/ChromePublic.apk.mapping" ]; then
     cp "$SRC_DIR/out/Default/apks/ChromePublic.apk.mapping" \
-       "$RELEASE_DIR/symbols/Quantanium-v${QUANTANIUM_VERSION}-Chromium-${CHROMIUM_PIN}-${QUANTANIUM_TARGET_CPU}-${ENGINE_BUILD_MODE}.mapping"
+       "$RELEASE_DIR/symbols/Quantanium-v${QUANTANIUM_VERSION}-${QUANTANIUM_TARGET_CPU}-${ENGINE_BUILD_MODE}.mapping"
 fi
 if [ -f "$SRC_DIR/out/Default/lib.unstripped/libchrome.so" ]; then
     zstd -T0 -9 -f "$SRC_DIR/out/Default/lib.unstripped/libchrome.so" \

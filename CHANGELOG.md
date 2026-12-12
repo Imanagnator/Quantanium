@@ -3,7 +3,13 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
-## [Unreleased]
+## [1.1.0] - 2026-12-12
+
+### Added
+- **Proper bottom navigation bar**: Quantanium now carries its own full-width, theme-aware bottom navigation bar (Back, Forward, **Home**, live tab counter, native app menu), evenly distributed and flush with the screen bottom. The Home control loads the user's configured homepage via a new `NavigationApi.home()` bridge action (`HomepageManager.getHomepageGurl()` with NTP fallback); the tab and menu buttons drive Chromium's real toolbar controls, so they behave exactly like the originals. The OS navigation bar stays hidden while the browser is in focus and the bar keeps itself above any visible system chrome via window-root insets.
+- **Full Quantanium branding (patch 0017)**: the browser now presents itself as **Quantanium** everywhere. `chrome/app/theme/chromium/BRANDING` product names, the launcher label (`app_name`) and the bookmarks/search widget titles are renamed, and the launcher icon set — legacy `app_icon.png`, the adaptive `layered_app_icon.png` foreground/background pair at all five densities, plus the Android 13+ themed (monochrome) glyph — is replaced with the Quantanium "Q" brand mark (teal-to-blue ribbon Q on a dark navy square, generated from the official logo artwork). Adaptive `ic_launcher` layers the Q over the navy background; round launchers get the same mark.
+- **Quantanium version scheme (patch 0018)**: `version.properties` now also drives the APK's `android:versionName` through a new `quantanium_version_name` GN argument, so Settings > About shows the Quantanium release version. Release tags (`v1.1.0-bN-r<run>-<mode>`), APK asset names and release titles no longer embed the Chromium version; the engine version stays in the release notes table and on `chrome://version`.
+- **Toolbar home button retired (patch 0019)**: with Home living on the bottom navigation bar, the duplicate top-toolbar home button is gone; the omnibox sits at the leading edge as usual. Homepage settings, policy handling and NTP behaviour are untouched.
 
 ### Changed
 - **Pure Native Chromium UI**: Removed the custom floating bottom dock overlay (`QuickJumpDialog`, `TabSwitcherDialog`, `ExtensionsSheetDialog`, `BrowserMenuDialog`, `BookmarksDialog`, `BookmarkStore`, `UiPrefs`) so Quantanium renders native Chromium Android UI cleanly without overlapping the system navigation bar.

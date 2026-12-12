@@ -1,0 +1,55 @@
+From b5c3813546ad034c6e13523b2181bc06d29803fc Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Sat, 12 Dec 2026 04:07:25 +0000
+Subject: [PATCH] Show the Quantanium version in APK manifests
+
+Quantanium releases its own version numbers (version.properties in the
+Quantanium repository, currently applied as vMAJOR.MINOR.PATCH build tags),
+so the APK manifest should surface the Quantanium version rather than the
+Chromium engine version.
+
+This adds a quantanium_version_name GN argument (default empty, declared in
+chrome_public_apk_tmpl.gni next to the existing quantanium_version_code arg
+from patch 0016) and makes the shared chrome_public_apk_or_module_tmpl
+prefer it for android:versionName whenever it is set. engine/build.sh writes
+the argument from version.properties, so Settings > About shows the
+Quantanium release version while versionCode keeps using the monotonic
+Quantanium build scheme (safe for upgrade installs). The Chromium engine
+version remains visible on chrome://version and in the user agent, which is
+engine metadata, not the browser's release version.
+---
+ chrome/android/chrome_public_apk_tmpl.gni | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/chrome/android/chrome_public_apk_tmpl.gni b/chrome/android/chrome_public_apk_tmpl.gni
+index be06b03bb25b11081b40aef67139a2862cb473be..14e4ca57089c29deae55bc2e1822c36d95de5491 100644
+--- a/chrome/android/chrome_public_apk_tmpl.gni
++++ b/chrome/android/chrome_public_apk_tmpl.gni
+@@ -35,6 +35,15 @@ declare_args() {
+   quantanium_version_code = ""
+ }
+ 
++declare_args() {
++  # Quantanium releases version themselves (see version.properties in the
++  # Quantanium repository; engine/build.sh writes this GN arg from it). When
++  # non-empty, Android APK manifests use it as android:versionName instead of
++  # the Chromium engine version, so the user-facing version is Quantanium's
++  # own. The engine version stays visible on chrome://version only.
++  quantanium_version_name = ""
++}
++
+ chrome_public_test_manifest_package = "org.chromium.chrome.tests"
+ 
+ # Representative locales packaged in test APKs (covering RTL, CJK, Indic,
+@@ -240,6 +249,8 @@ template("chrome_common_apk_or_module_tmpl") {
+     }
+     if (defined(invoker.version_name)) {
+       version_name = invoker.version_name
++    } else if (quantanium_version_name != "") {
++      version_name = quantanium_version_name
+     } else {
+       version_name = chrome_version_name
+     }
+-- 
+2.47.3
+

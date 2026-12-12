@@ -14,5 +14,8 @@ public interface TabsApi {
 
   void close(int tabId);
 
+  /** Opens Chromium's native tab switcher (the same view the toolbar button opens). */
+  void showTabSwitcher();
+
   Subscription observe(Runnable onChange);
 }

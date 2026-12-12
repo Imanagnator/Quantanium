@@ -9,4 +9,7 @@ public interface QuantaniumCore {
   NavigationApi navigation();
 
   ExtensionsApi extensions();
+
+  /** Opens Chromium's native app menu (the same one the toolbar menu button opens). */
+  void showAppMenu();
 }

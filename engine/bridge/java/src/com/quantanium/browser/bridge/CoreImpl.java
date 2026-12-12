@@ -6,6 +6,8 @@ package com.quantanium.browser.bridge;
 import android.app.Activity;
 import android.content.Intent;
 import android.net.Uri;
+import android.view.View;
+import androidx.annotation.Nullable;
 import com.quantanium.browser.api.ExtensionsApi;
 import com.quantanium.browser.api.NavigationApi;
 import com.quantanium.browser.api.QuantaniumCore;
@@ -19,6 +21,7 @@ import org.chromium.base.task.PostTask;
 import org.chromium.base.task.TaskTraits;
 import org.chromium.chrome.browser.app.ChromeActivity;
 import org.chromium.chrome.browser.document.ChromeLauncherActivity;
+import org.chromium.chrome.browser.homepage.HomepageManager;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabSelectionType;
@@ -27,7 +30,9 @@ import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelObserver;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabmodel.TabModelUtils;
+import org.chromium.chrome.browser.ui.appmenu.AppMenuButtonHelper;
 import org.chromium.content_public.browser.LoadUrlParams;
+import org.chromium.url.GURL;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -150,6 +155,32 @@ final class CoreImpl implements QuantaniumCore {
     return mExtensions;
   }
 
+  @Override
+  public void showAppMenu() {
+    PostTask.runOrPostTask(
+        TaskTraits.UI_DEFAULT,
+        () -> {
+          ChromeActivity activity = resolveChromeActivity();
+          if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+            return;
+          }
+          // The native menu button carries an AppMenuButtonHelper as its touch
+          // listener (see MenuButton#setAppMenuButtonHelper). Triggering the
+          // helper's enter-key path is exactly what the toolbar's own keyboard
+          // handling does, so the real Chromium app menu opens.
+          View button = activity.findViewById(org.chromium.chrome.R.id.menu_button);
+          if (button == null || !button.isShown()) {
+            return;
+          }
+          View.OnTouchListener helper = button.getOnTouchListener();
+          if (helper instanceof AppMenuButtonHelper appMenuHelper) {
+            appMenuHelper.onEnterKeyPress(button);
+          } else {
+            button.performClick();
+          }
+        });
+  }
+
   private final class TabsBridge implements TabsApi {
     @Override
     public List<TabInfo> list(boolean incognito) {
@@ -241,6 +272,26 @@ final class CoreImpl implements QuantaniumCore {
             TabModel model = selector.getModel(tab.isIncognitoBranded());
             if (model != null) {
               model.getTabRemover().closeTabs(TabClosureParams.closeTab(tab).build(), false);
+            }
+          });
+    }
+
+    @Override
+    public void showTabSwitcher() {
+      PostTask.runOrPostTask(
+          TaskTraits.UI_DEFAULT,
+          () -> {
+            ChromeActivity activity = resolveChromeActivity();
+            if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+              return;
+            }
+            // The toolbar's ToggleTabStackButton carries Chromium's real tab
+            // switcher click handler (ToggleTabStackButtonCoordinator wires it
+            // with setOnClickListener), so performing its click opens exactly
+            // the same native tab switcher the toolbar button opens.
+            View button = activity.findViewById(org.chromium.chrome.R.id.tab_switcher_button);
+            if (button != null && button.isShown()) {
+              button.performClick();
             }
           });
     }
@@ -374,6 +425,41 @@ final class CoreImpl implements QuantaniumCore {
               tab.goForward();
             }
           });
+    }
+
+    @Override
+    public void home() {
+      PostTask.runOrPostTask(
+          TaskTraits.UI_DEFAULT,
+          () -> {
+            Tab tab = resolveActiveTab();
+            String target = homepageUrl(tab);
+            if (tab != null) {
+              tab.loadUrl(new LoadUrlParams(target));
+            } else {
+              mTabs.openNew(target, false);
+            }
+          });
+    }
+
+    /**
+     * Resolves the URL the bottom-bar Home control should open: the user's
+     * configured homepage when one is set, otherwise the New Tab Page. Falls
+     * back to the NTP when native state is not reachable yet, so the control
+     * always does something sensible.
+     */
+    private static String homepageUrl(@Nullable Tab tab) {
+      try {
+        GURL gurl =
+            HomepageManager.getInstance()
+                .getHomepageGurl(tab != null && tab.isIncognitoBranded());
+        if (gurl.isValid() && !gurl.isEmpty()) {
+          return gurl.getSpec();
+        }
+      } catch (Throwable ignored) {
+        // Native may not be ready yet; fall back to the NTP below.
+      }
+      return "chrome://newtab";
     }
 
     @Override

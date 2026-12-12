@@ -10,6 +10,9 @@ public interface NavigationApi {
 
   void forward();
 
+  /** Loads the user's homepage (or the NTP when none is set) in the active tab. */
+  void home();
+
   void reload();
 
   void stop();

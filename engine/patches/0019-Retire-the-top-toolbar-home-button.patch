@@ -1,0 +1,40 @@
+From 49ede9eaa1fcac3cfe93ad78d33542d80560e0fb Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Sat, 12 Dec 2026 04:07:25 +0000
+Subject: [PATCH] Retire the top-toolbar home button
+
+Quantanium carries its own bottom navigation bar with a Home control
+(engine/ui QuantaniumUiProvider), so the duplicate home button in the top
+toolbar is removed by making HomepageManager.shouldShowHomeButtonOnToolbar()
+return false unconditionally. The button was shown by default on phones
+because ChromePreferenceKeys.HOMEPAGE_ENABLED defaults to enabled; with this
+change the toolbar shows the omnibox at the leading edge as usual, while
+homepage preferences, HomepagePolicyManager handling and the homepage GURL
+resolution used by the bottom bar (getHomepageGurl) keep working unchanged.
+---
+ .../chrome/browser/homepage/HomepageManager.java         | 9 +++++----
+ 1 file changed, 5 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/homepage/HomepageManager.java b/chrome/android/java/src/org/chromium/chrome/browser/homepage/HomepageManager.java
+index c437df03e445a95f827bb182859cf4125ad8b391..06310b581fdd356abb70b28f3e1d117e9ba0b79e 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/homepage/HomepageManager.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/homepage/HomepageManager.java
+@@ -160,10 +160,11 @@ public class HomepageManager
+      * @param isNtp Whether the current page is the New Tab Page.
+      */
+     public boolean shouldShowHomeButtonOnToolbar(boolean isNtp) {
+-        if (isHomeButtonRemovalKeepOnNtpEnabled() && !isNtp) {
+-            return false;
+-        }
+-        return isHomepageEnabled();
++        // Quantanium: the home button moved to the Quantanium bottom navigation
++        // bar (engine/ui QuantaniumUiProvider), so never show it in the top
++        // toolbar. Homepage settings, policy handling and NTP behaviour are
++        // untouched; only the toolbar control is retired.
++        return false;
+     }
+ 
+     /** Returns whether the homepage menu item should be shown in the three-dot button app menu. */
+-- 
+2.47.3
+

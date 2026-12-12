@@ -104,7 +104,7 @@ jobs:
           if [ -n "$REL_TAG" ]; then
             TAG="$REL_TAG"
           else
-            TAG="v${QUANTANIUM_VERSION}-b${QUANTANIUM_BUILD_CODE}-chromium.${CHROMIUM_PIN}-r${{ steps.find_art.outputs.run_id }}-${QUANTANIUM_MODE}"
+            TAG="v${QUANTANIUM_VERSION}-b${QUANTANIUM_BUILD_CODE}-r${{ steps.find_art.outputs.run_id }}-${QUANTANIUM_MODE}"
           fi
 
           IS_DRAFT="false"
@@ -163,7 +163,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "Quantanium v${{ steps.meta.outputs.q_ver }} (Chromium ${{ steps.meta.outputs.pin }})"
+          name: "Quantanium v${{ steps.meta.outputs.q_ver }}"
           body_path: release-notes.md
           draft: ${{ steps.meta.outputs.draft == 'true' }}
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
