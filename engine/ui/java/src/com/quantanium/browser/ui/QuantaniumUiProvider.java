@@ -4,6 +4,7 @@
 package com.quantanium.browser.ui;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.res.TypedArray;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -354,11 +355,16 @@ public final class QuantaniumUiProvider implements UiProvider {
     return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight);
   }
 
-  private static int dp(@NonNull Activity activity, int value) {
+  /**
+   * Converts a dp value to pixels. Takes a Context (not an Activity) so it
+   * can also be called with a View's context, e.g. while resolving the
+   * bottom-bar insets; every Activity caller passes through unchanged.
+   */
+  private static int dp(@NonNull Context context, int value) {
     return (int)
         android.util.TypedValue.applyDimension(
             android.util.TypedValue.COMPLEX_UNIT_DIP,
             value,
-            activity.getResources().getDisplayMetrics());
+            context.getResources().getDisplayMetrics());
   }
 }

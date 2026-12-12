@@ -26,7 +26,20 @@ prepare_debug_keys() {
     mkdir -p "$dir"
     if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
         printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$dir/debug.keystore"
+        echo "[quantanium] debug keystore source: DEBUG_KEYSTORE_BASE64 secret" >&2
+    elif [ -f "$SCRIPT_DIR/keys/quantanium-debug.keystore" ]; then
+        # Deterministic fallback: the repository ships a dedicated debug
+        # keystore (engine/keys/quantanium-debug.keystore, password android,
+        # alias androiddebugkey). Using it keeps every debug APK signed with
+        # the same key even when the DEBUG_KEYSTORE_BASE64 secret is missing,
+        # so installs never hit a signature conflict between builds. It only
+        # takes effect when the secret is absent; the secret always wins.
+        cp "$SCRIPT_DIR/keys/quantanium-debug.keystore" "$dir/debug.keystore"
+        echo "[quantanium] debug keystore source: committed engine/keys/quantanium-debug.keystore" >&2
     elif [ ! -f "$dir/debug.keystore" ]; then
+        echo "[quantanium] WARNING: no secret and no committed debug keystore found;" >&2
+        echo "[quantanium] generating a RANDOM debug keystore — APKs signed with it will" >&2
+        echo "[quantanium] conflict with every other build. Fix: set DEBUG_KEYSTORE_BASE64." >&2
         keytool -genkeypair -v \
             -keystore "$dir/debug.keystore" \
             -alias androiddebugkey \
@@ -205,9 +218,15 @@ sign_apk_debug() {
     if [ -z "$signer" ]; then
         # Debug APKs are signed by the Chromium build itself: finalize_apk
         # applies the checked-in build/android/debug.keystore during
-        # chrome_public_apk__create. Shipping that output unchanged is safe
-        # when no standalone apksigner exists on the runner.
-        echo "[quantanium] apksigner not found; keeping the debug signature applied by the Chromium build" >&2
+        # chrome_public_apk__create. That keystore is Chromium's well-known
+        # PUBLIC debug key, which differs from Quantanium's own debug key, so
+        # an APK shipped this way cannot update an existing Quantanium install
+        # (Android reports a signature conflict). This path is a last resort
+        # only; find_apksigner covers the CIPD-pinned build tools first.
+        echo "[quantanium] WARNING: apksigner not found; shipping the APK with" >&2
+        echo "[quantanium] Chromium's public debug signature — this build will NOT" >&2
+        echo "[quantanium] install over existing Quantanium debug builds (signature" >&2
+        echo "[quantanium] conflict). Prefer a runner where apksigner is available." >&2
         cp "$aligned_tmp" "$output_apk"
         rm -f "$aligned_tmp"
         return 0

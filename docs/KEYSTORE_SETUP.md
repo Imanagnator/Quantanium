@@ -61,15 +61,13 @@ Copy the entire long text string output to your clipboard.
 | `KEY_PASSWORD` | Your key password from Step 1 (same if you pressed Enter) |
 
 ### Optional: Consistent Debug Key Across Machines
-Debug APKs work out of the box without any secrets. However, if you want **Debug APKs** built on GitHub Actions to also share the exact same key every time (instead of a freshly generated runner `debug.keystore`):
+Debug APKs are signed deterministically at every layer, in this order:
 
-1. Generate a reusable debug keystore once:
-   ```bash
-   keytool -genkeypair -v -keystore debug.keystore -alias androiddebugkey \
-     -storepass android -keypass android -keyalg RSA -keysize 2048 -validity 10000 \
-     -dname "CN=Android Debug,O=Android,C=US"
-   ```
-2. Convert `debug.keystore` to Base64 and add it as an optional GitHub Secret named `DEBUG_KEYSTORE_BASE64`.
+1. **`DEBUG_KEYSTORE_BASE64` secret** (if set) — always wins.
+2. **Committed fallback keystore** `engine/keys/quantanium-debug.keystore` (password `android`, alias `androiddebugkey`, 30-year validity). This file is public on purpose: it is a *debug* key for the `com.quantanium.browser.debug` package only, and committing it guarantees debug APKs stay installable over each other even when the secret is missing. The **release** keystore must never be committed.
+3. Random per-runner generation — last resort; the build log prints a loud warning when this happens.
+
+If you already set `DEBUG_KEYSTORE_BASE64` (the repository does), step 1 applies and nothing changes.
 
 ---
 
@@ -82,3 +80,15 @@ apksigner verify --print-certs Quantanium-release.apk
 ```
 
 Every future release of Quantanium will show the exact same SHA-256 certificate digest!
+
+### Debug APK certificate history (for install-conflict diagnosis)
+
+Android refuses an in-place update when the new APK is signed with a different key. Quantanium debug builds have used exactly two keys:
+
+| Builds from | Certificate SHA-256 |
+| --- | --- |
+| 2026-12-09 onward (`f69df813…`) | `f69df813250726beb5f621905e35c37f1ec5826749cb9d4e6857f5e4de430f2f` |
+| up to 2026-12-08 (`4f37da41…`) | `4f37da4110cc45696b8e779ed8cd977a7c3d868b7ed93b2b4601f19a2e3e58af` |
+| committed fallback keystore (only if the secret is ever removed) | `1259a88174cd8a88b075029e81fddbc30c248e00bdd2faa1436df0137f3f8460` |
+
+If installing a new APK reports a signature conflict and your installed build predates 2026-12-09, uninstall the old app **once**; every build after that installs cleanly over the previous one.

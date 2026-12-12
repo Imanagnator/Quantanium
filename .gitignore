@@ -21,6 +21,11 @@ my-upload-key.jks
 *.jks
 *.keystore
 *.keystore.base64
+# The repository carries a DEDICATED debug keystore so debug APKs stay
+# installable over each other even without the DEBUG_KEYSTORE_BASE64 secret
+# (release keys must never be committed; this debug key is public on purpose).
+!engine/keys/
+!engine/keys/quantanium-debug.keystore
 /release/
 *.apk
 *.aab

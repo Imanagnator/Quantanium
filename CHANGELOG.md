@@ -3,6 +3,12 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.1.1] - 2026-12-12
+
+### Fixed
+- **v1.1.0 build failure (`QuantaniumUiProvider.java:343`)**: the bottom-bar insets helper passed `bar.getContext()` (a `Context`) into `dp()`, which declared an `Activity` parameter — javac failed with `incompatible types: Context cannot be converted to Activity` and Stage 01 died at `[8/33704]` on every run (`48929084010`, `48931088887`, `48939047389`). `dp()` now takes a `Context` (a superclass of `Activity`), so all eight existing call sites compile unchanged and the insets path is valid.
+- **Signature-conflict hardening**: the debug signing key is now deterministic at every layer. `prepare_debug_keys()` prefers the `DEBUG_KEYSTORE_BASE64` secret, falls back to a newly committed dedicated keystore (`engine/keys/quantanium-debug.keystore`, password `android`, alias `androiddebugkey`, 30-year validity) instead of generating a random per-runner key, and only then warns loudly. The no-`apksigner` path in `sign_apk_debug()` (which would ship Chromium's public debug signature and break in-place updates) now prints an explicit conflict warning instead of pretending it is safe. Verified from CI logs: builds since 2026-12-09 all carry certificate SHA-256 `f69df813250726beb5f621905e35c37f1ec5826749cb9d4e6857f5e4de430f2f`; builds up to 2026-12-08 used `4f37da4110cc45696b8e779ed8cd977a7c3d868b7ed93b2b4601f19a2e3e58af`, so an install of a pre-Dec-9 APK must be uninstalled once before updating — after that every build installs cleanly over the previous one.
+
 ## [1.1.0] - 2026-12-12
 
 ### Added
