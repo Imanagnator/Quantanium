@@ -99,6 +99,12 @@ final class CoreImpl implements QuantaniumCore {
     return null;
   }
 
+  @Override
+  public boolean isIncognitoSelected() {
+    TabModelSelector selector = resolveSelector();
+    return selector != null && selector.isIncognitoSelected();
+  }
+
   private TabModelSelector resolveSelector() {
     ChromeActivity activity = resolveChromeActivity();
     if (activity == null) {

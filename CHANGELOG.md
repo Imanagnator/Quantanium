@@ -3,6 +3,12 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.1.3] - 2026-12-12
+
+### Fixed
+- **Bottom navigation bar rebuilt natively (v1.1.2 user report: "bottom UI looking so bad")**: the v1.1.0 bar was built in `ui_java`, below the Chromium resource layer, so it could not use a single Chromium asset — it drew Unicode text glyphs (`←`, `→`, `⋮`, a bare bold `1`) on decorated circles inside a floating rounded card with a heavy shadow, and force-hid the OS navigation bar on every focus change. It could never look native by construction. The bar now lives in `engine/bridge` (compiled inside chrome_java, where Chromium's resources are reachable) as `QuantaniumBottomBar`: real toolbar icons (`btn_back`, `btn_forward`, `ic_home_24dp`, `ic_more_vert_24dp`), the real `TabSwitcherDrawable` with the live tab-count badge (the exact drawable the top toolbar uses), Chromium's own surface color (`ChromeColors.getDefaultThemeColor`) and icon tint (`getPrimaryIconTint`) switching with incognito, the exact toolbar height (`toolbar_height_no_shadow`), borderless ripple touch targets, and Chromium's own accessibility strings. The system navigation bar is never hidden anymore — the bar absorbs its inset as bottom padding with the same surface color behind the system buttons, like a native bottom toolbar.
+- **v1.1.2 release was never published**: build run `48973551068` succeeded (and produced the `quantanium-engine-debug-arm64-apk` artifact), but the `workflow_run`-triggered publisher never fired. Publishing is now deterministic: the build workflow ends with a *Publish dispatcher* job that verifies the finished artifact exists and explicitly dispatches *Chromium Publish Release* with the run id; the publisher's unreliable `workflow_run` trigger is removed. v1.1.2's artifact was retro-published manually.
+
 ## [1.1.2] - 2026-12-12
 
 ### Fixed

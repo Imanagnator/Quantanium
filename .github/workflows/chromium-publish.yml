@@ -4,9 +4,9 @@
 name: Chromium Publish Release
 
 on:
-  workflow_run:
-    workflows: ["Chromium Engine Build"]
-    types: [completed]
+  # Publishing is dispatched explicitly by the build workflow's
+  # publish-dispatch job (the workflow_run event proved unreliable for
+  # GITHUB_TOKEN-dispatched builds) or manually with a run id.
   workflow_dispatch:
     inputs:
       run_id:

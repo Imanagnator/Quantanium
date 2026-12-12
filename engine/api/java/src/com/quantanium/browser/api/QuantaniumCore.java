@@ -12,4 +12,10 @@ public interface QuantaniumCore {
 
   /** Opens Chromium's native app menu (the same one the toolbar menu button opens). */
   void showAppMenu();
+
+  /**
+   * Whether the currently selected tab model is incognito. The bottom bar
+   * uses it to follow Chromium's incognito surface and icon colors.
+   */
+  boolean isIncognitoSelected();
 }

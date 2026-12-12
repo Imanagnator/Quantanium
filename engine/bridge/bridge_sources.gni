@@ -5,6 +5,7 @@ quantanium_ui_java = "//quantanium/ui:ui_java"
 
 quantanium_bridge_java_sources = [
   "//quantanium/bridge/java/src/com/quantanium/browser/bridge/CoreImpl.java",
+  "//quantanium/bridge/java/src/com/quantanium/browser/bridge/QuantaniumBottomBar.java",
   "//quantanium/bridge/java/src/com/quantanium/browser/bridge/ExtensionsImpl.java",
   "//quantanium/bridge/java/src/com/quantanium/browser/bridge/Quantanium.java",
 ]

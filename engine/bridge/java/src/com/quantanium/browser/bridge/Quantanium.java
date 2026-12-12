@@ -41,6 +41,9 @@ public final class Quantanium {
     if (activity instanceof ChromeActivity chrome) {
       core.setActiveActivity(chrome);
     }
+    if (activity != null && !activity.isFinishing() && !activity.isDestroyed()) {
+      QuantaniumBottomBar.attach(activity, core);
+    }
     UiProvider provider = sUiProvider;
     if (provider != null && activity != null) {
       provider.onActivityStarted(activity);

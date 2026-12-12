@@ -108,6 +108,12 @@ def chromium_candidate_roots(pkg: str, cls_file: str):
         second = parts[3] if len(parts) > 3 else ""
         cands.append(f"components/{second}/android/java/src/{pkg.replace('.', '/')}/{cls_file}")
         cands.append(f"components/{second}/java/src/{pkg.replace('.', '/')}/{cls_file}")
+        # Components with submodules, e.g. org.chromium.components.browser_ui.
+        # styles.ChromeColors -> components/browser_ui/styles/android/java/src/...
+        if len(parts) > 4:
+            cands.append(
+                f"components/{second}/{parts[4]}/android/java/src/{pkg.replace('.', '/')}/{cls_file}"
+            )
     else:
         # chrome.* classes live in several trees; probe the standard roots.
         cands.append(f"chrome/android/java/src/{pkg.replace('.', '/')}/{cls_file}")
@@ -117,6 +123,14 @@ def chromium_candidate_roots(pkg: str, cls_file: str):
             # chrome/browser/ui/android/<X...>/java/src/... — the 'ui' segment
             # is implicit in the directory layout.
             rest = rest[1:]
+        if rest and rest[0] == "android" and len(rest) > 1:
+            # Classes under chrome.browser.ui.android.<mod> map to the same
+            # chrome/browser/ui/android/<mod>/... tree (the 'android' segment
+            # stays in the package but is the module root, e.g.
+            # chrome.browser.ui.android.bars_common.TabSwitcherDrawable).
+            cands.append(
+                f"chrome/browser/ui/android/{'/'.join(rest[1:])}/java/src/{pkg.replace('.', '/')}/{cls_file}"
+            )
         # Nested ui modules: chrome/browser/ui/android/<mod...>/java/src/...
         for depth in range(1, min(4, len(rest)) + 1):
             mod = "/".join(rest[:depth])
@@ -351,6 +365,13 @@ def collect_findings():
                         findings.append(("bridge", "WARN", f"{fn}: {imp} outside the chrome_java androidx allowlist"))
                     continue
                 if cls.startswith(BRIDGE_TRUSTED_PREFIXES):
+                    continue
+                if cls.startswith("org.chromium.") and cls.rsplit(".", 1)[1] == "R":
+                    # Generated resource R classes (e.g.
+                    # org.chromium.chrome.browser.toolbar.R) have no upstream
+                    # .java source; they exist by construction for any res
+                    # target chrome_java links.
+                    findings.append(("bridge", "OK", f"{fn}: {imp} generated resource R class"))
                     continue
                 if not cls.startswith("org.chromium."):
                     continue
