@@ -1,0 +1,86 @@
+{
+  "_comment": [
+    "Quantanium failure-pattern knowledge base.",
+    "Every entry records a REAL failure this project hit, with the CI run id",
+    "it was recorded from. ci_doctor.py matches new failures against these",
+    "regexes and prints the recorded root cause + fix automatically.",
+    "To extend: diagnose a new failure once, add a pattern with the run id,",
+    "commit. Unmatched signals are auto-skeletonized by ci_doctor.py",
+    "--record-json so nothing is ever diagnosed twice from scratch."
+  ],
+  "schema": 1,
+  "patterns": [
+    {
+      "id": "turbine-symbol-not-found-androidx",
+      "title": "AndroidX class missing from a Java target's compile classpath",
+      "match_regex": "error: (?:symbol not found|could not resolve) (androidx\\.[\\w.]+|[A-Z][\\w]+)",
+      "root_cause": "Target imports {m1} but does not declare the AndroidX library as a GN dep. Full javac sometimes resolves androidx transitively, but the turbine header pass only sees interface jars of *declared* deps, so the __header step dies before full compilation.",
+      "fix": "Add the owning AndroidX target to the deps of the failing target in its BUILD.gn. Mapping: androidx.core.* -> //third_party/androidx:androidx_core_core_java; androidx.fragment.app.* -> //third_party/androidx:androidx_fragment_fragment_java; androidx.activity.* -> //third_party/androidx:androidx_activity_activity_java; androidx.annotation.* -> //third_party/androidx:androidx_annotation_annotation_java; androidx.appcompat.* -> //third_party/androidx:androidx_appcompat_appcompat_java. Then run engine/tools/check_java_imports.py locally before pushing.",
+      "prevention": "engine-verify runs check_java_imports.py on every push and fails in minutes if any Quantanium Java import lacks a declared GN dep.",
+      "recorded_from": "runs 48956811583, 48952914273 (ui_java missing androidx_core_core_java)"
+    },
+    {
+      "id": "javac-incompatible-types",
+      "title": "Java type mismatch at a call site",
+      "match_regex": "error: incompatible types: ([\\w.<>\\[\\]]+) cannot be converted to ([\\w.<>\\[\\]]+)",
+      "root_cause": "A method parameter type is narrower than the argument being passed: {m1} given where {m2} required.",
+      "fix": "Widen the method parameter to the broader type (e.g. Context instead of Activity) or convert the argument at the call site. Recorded example: QuantaniumUiProvider.dp() took Activity but was called with a View's context — widened to Context in v1.1.1.",
+      "prevention": "Compile the Quantanium java targets locally before pushing when touching signatures: the import gate cannot catch type errors, only missing symbols.",
+      "recorded_from": "runs 48929084010, 48931088887, 48939047389 (dp(Activity) -> dp(Context), v1.1.0)"
+    },
+    {
+      "id": "javac-cannot-find-symbol",
+      "title": "Java symbol not found during full compilation",
+      "match_regex": "error: cannot find symbol|error: package ([\\w.]+) does not exist",
+      "root_cause": "Either (a) the class/package {m1} is not on the target's compile classpath (same as the turbine case: missing GN dep), or (b) the symbol was removed/renamed in the pinned engine tree by an upstream change or a patch.",
+      "fix": "First run engine/tools/check_java_imports.py — it resolves org.chromium imports against upstream sources and green-build provenance. If the gate passes, the symbol changed upstream: check the pinned tag sources and adapt the call site.",
+      "prevention": "check_java_imports.py covers classpath-level misses on every push; upstream symbol changes are caught by chromium-upstream-watch before a pin bump.",
+      "recorded_from": "class observed during v1.1.0/v1.1.1 debug cycles"
+    },
+    {
+      "id": "release-secrets-missing",
+      "title": "Release build attempted without keystore secrets",
+      "match_regex": "##\\[error\\]\\s*Release build requires UPLOAD_KEYSTORE_BASE64",
+      "root_cause": "mode=release was requested but the repository secrets UPLOAD_KEYSTORE_BASE64 / STORE_PASSWORD / KEY_PASSWORD are not configured.",
+      "fix": "Either configure the release keystore secrets per docs/KEYSTORE_SETUP.md, or build with mode=debug (the committed debug keystore chain signs it deterministically).",
+      "prevention": "Debug builds never need secrets; release builds need docs/KEYSTORE_SETUP.md completed once.",
+      "recorded_from": "run 48952914273 Stage 01 guard message"
+    },
+    {
+      "id": "patch-apply-conflict",
+      "title": "Quantanium patch does not apply to the engine tree",
+      "match_regex": "patch does not apply|error: Your local changes would be overwritten|CONFLICT \\(content\\):",
+      "root_cause": "An engine patch (engine/patches/*.patch) no longer matches the pinned tree — usually after a pin bump or an overlapping edit in the same region.",
+      "fix": "Run engine/tools/check_patches.py --version \"$(cat engine/chromium.pin)\" locally, rebase the failing patch on the pinned tag, and commit the refreshed patch.",
+      "prevention": "engine-verify re-applies all patches against the pinned tag on every push; chromium-upstream-watch tests the patch set against new engine versions before any pin bump.",
+      "recorded_from": "patch-refresh workflow discipline (engine/refresh.py peel/ensure)"
+    },
+    {
+      "id": "gn-gen-error",
+      "title": "GN configuration error",
+      "match_regex": "ERROR at //([^\\r\\n]+?\\.gn):(\\d+):(\\d+):",
+      "root_cause": "A BUILD.gn references a target or variable that does not exist at file {m1} line {m2} — typically a typo'd dep path or an engine target copied from a newer engine tree than the pin.",
+      "fix": "Open the referenced BUILD.gn at the pinned tag and correct the target path. Verify every //third_party/androidx:* dep exists in third_party/androidx/BUILD.gn at the pin.",
+      "prevention": "Import gate catches androidx dep typos; new engine dirs must only reference targets verified against the pinned tag.",
+      "recorded_from": "class observed during engine/ui and engine/bridge wiring"
+    },
+    {
+      "id": "install-signature-conflict",
+      "title": "APK refuses to install over an existing build (signature conflict)",
+      "match_regex": "INSTALL_FAILED_UPDATE_INCOMPATIBLE|signatures do not match",
+      "root_cause": "The installed app was signed with a different debug certificate. Historical certs: builds up to Dec 8 used 4f37da41..., Dec 9+ used f69df813..., current committed keystore is 1259a881... (see docs/KEYSTORE_SETUP.md).",
+      "fix": "Uninstall the old package once, then install the new APK. All builds after v1.1.1 sign with the same committed keystore, so this should never happen again.",
+      "prevention": "Deterministic 3-layer signing chain in engine/lib.sh (secret -> committed engine/keys/quantanium-debug.keystore -> loud-warning random).",
+      "recorded_from": "Dec 8 -> Dec 9 2026 certificate drift incident"
+    },
+    {
+      "id": "ninja-stopped-generic",
+      "title": "Build step failed (terminal ninja error)",
+      "match_regex": "ninja: build stopped: subcommand failed",
+      "root_cause": "At least one compile/link step failed; the specific error appears earlier in the siso/ninja output under the FAILED: line for the failing target.",
+      "fix": "Scroll up to the nearest 'FAILED: <target>' and its stderr block; the specific compile error and file:line are there. The autopsy job lists them as signals in this report.",
+      "prevention": "Preflight gates (engine-verify) catch dependency-class failures before ninja runs.",
+      "recorded_from": "generic terminal state, all failed build runs"
+    }
+  ]
+}

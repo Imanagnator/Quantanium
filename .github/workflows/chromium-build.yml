@@ -160,6 +160,64 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
 
+  autopsy:
+    name: Autopsy (automatic failure diagnosis)
+    needs: [resolve, build-1, build-2, build-3, build-4, build-5, build-6, build-7, build-8, build-9, build-10, build-11, build-12, build-13, build-14, build-15, build-16, build-17, build-18, build-19, build-20, build-21, build-22, build-23, build-24]
+    if: ${{ !cancelled() && contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Diagnose failed stages & write run summary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p autopsy-logs
+          FAILED=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+            | jq -r '.jobs[] | select(.conclusion == "failure") | "\(.id)|\(.name)"')
+          if [ -z "$FAILED" ]; then
+            echo "[autopsy] no failed jobs found (run was cancelled or infra failure)."
+            exit 0
+          fi
+          while IFS='|' read -r id name; do
+            safe=$(printf '%s' "$name" | tr ' ' '_' | tr -cd '[:alnum:]_-')
+            gh api "repos/${REPO}/actions/jobs/${id}/logs" > "autopsy-logs/${safe}.log" 2>/dev/null || true
+            printf '%s\n' "$name" >> failed-jobs.txt
+          done <<< "$FAILED"
+          if [ -z "$(ls -A autopsy-logs 2>/dev/null)" ]; then
+            echo "[autopsy] job logs could not be downloaded; skipping diagnosis."
+            exit 0
+          fi
+          python3 engine/tools/ci_doctor.py \
+            --log-dir autopsy-logs \
+            --report autopsy-report.md \
+            --json autopsy-findings.json \
+            --record-json autopsy-new-patterns.json
+          {
+            echo ""
+            cat autopsy-report.md
+            echo ""
+            echo "<details><summary>Failed jobs in this run</summary>"
+            echo ""
+            echo '```'
+            cat failed-jobs.txt
+            echo '```'
+            echo "</details>"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload autopsy artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autopsy-report
+          path: |
+            autopsy-report.md
+            autopsy-findings.json
+            autopsy-new-patterns.json
+          if-no-files-found: ignore
+
   build-2:
     name: Stage 02
     needs: [resolve, build-1]

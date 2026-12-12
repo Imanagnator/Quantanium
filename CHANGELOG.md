@@ -3,6 +3,16 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.1.2] - 2026-12-12
+
+### Fixed
+- **Run `48952914273` root cause confirmed**: the dispatched build ran commit `0294042`, which predates the `androidx_core_core_java` dependency fix (`7d378b8`) — so it reproduced the already-fixed `symbol not found androidx.core.view.WindowInsetsCompat` turbine failure. The fix was already on main and CI-green (`48965357740`); the gap was that plain commits never trigger a build, so fixed code sat unbuilt while failures were still being reported. The auto-release dispatcher below closes exactly that gap.
+
+### Added
+- **CI Doctor — automatic build-failure autopsy (`engine/tools/ci_doctor.py` + `engine/ci/failure_patterns.json`)**: the build workflow gained an *Autopsy* job that runs whenever any stage fails. It downloads the failed jobs' logs, extracts the failure signals, matches them against the recorded failure-pattern knowledge base and writes a plain-language diagnosis (root cause, exact fix, prevention) straight into the run summary, plus an `autopsy-report` artifact. The knowledge base currently records 8 real failure classes from this project's history (turbine missing-androidx-dep from runs `48956811583`/`48952914273`, javac incompatible-types from the v1.1.0 dp() runs, release-secrets guard, patch conflicts, GN errors, install signature conflicts from the Dec 8→9 cert drift, generic ninja terminal). Failures with no recorded pattern are emitted as pattern skeletons (`autopsy-new-patterns.json`) so each new failure class is diagnosed once, recorded, and never from scratch again. Regression-tested: the doctor correctly diagnoses run `48952914273`'s actual Stage 01 log, naming the missing dep and the fix, with the failing line number.
+- **Auto-release dispatcher**: *Chromium Engine Verification* now ends with a version-bump watch — when a push to `main` changes `version.properties` and every gate passes, it dispatches the engine build automatically (debug / arm64 / apk, publish=true). The permanent release path is now simply: bump `VERSION_CODE`/`VERSION_NAME`, commit, push — the APK and its GitHub Release appear without any manual dispatch or tag. Verified in-engine: `workflow_dispatch` via `GITHUB_TOKEN` does create runs (the documented exception, already relied upon by the auto-resume bot).
+- **Knowledge-base self-check**: the verify workflow now compiles `ci_doctor.py` and validates `failure_patterns.json` on every push, so a broken autopsy can never ship silently.
+
 ## [1.1.1] - 2026-12-12
 
 ### Fixed
