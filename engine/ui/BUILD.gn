@@ -8,10 +8,15 @@ android_library("ui_java") {
     "java/src/com/quantanium/browser/ui/ExtensionFilePickerFragment.java",
     "java/src/com/quantanium/browser/ui/QuantaniumUiProvider.java",
   ]
+  # ViewCompat / WindowInsetsCompat live in androidx.core. The dependency
+  # MUST be declared directly: the turbine header pass only sees the
+  # interface jars of declared deps, so relying on transitive resolution
+  # fails the ui_java__header step long before full javac runs.
   deps = [
     "//quantanium/api:api_java",
     "//third_party/androidx:androidx_activity_activity_java",
     "//third_party/androidx:androidx_annotation_annotation_java",
+    "//third_party/androidx:androidx_core_core_java",
     "//third_party/androidx:androidx_fragment_fragment_java",
   ]
 }

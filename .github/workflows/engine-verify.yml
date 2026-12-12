@@ -53,9 +53,19 @@ jobs:
           bash -n engine/build.sh engine/apply.sh engine/lib.sh \
             .github/scripts/checkpoint-slot.sh .github/scripts/pack-checkpoint.sh
           python3 -m py_compile engine/refresh.py \
-            engine/tools/check_patches.py engine/tools/google_scan.py \
+            engine/tools/check_patches.py engine/tools/check_java_imports.py \
+            engine/tools/google_scan.py \
             engine/tools/license_audit.py
           python3 engine/tools/license_audit.py
+
+      - name: Verify Java import coverage of Quantanium targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Catches missing androidx GN deps (turbine 'symbol not found' failures)
+          # and bad org.chromium bridge imports minutes after a push, instead of
+          # hours into the staged build. See engine/tools/check_java_imports.py.
+          python3 engine/tools/check_java_imports.py
 
       - name: Verify all Quantanium patches against pinned Chromium tag
         shell: bash
