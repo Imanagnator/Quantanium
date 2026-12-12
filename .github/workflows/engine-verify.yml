@@ -21,6 +21,11 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          # Full history: the Java import gate trusts imports proven by the
+          # last fully green CI build (GREEN_PROVEN_SHA), which it reads via
+          # `git show <sha>:...` — a depth-1 checkout cannot resolve it.
+          fetch-depth: 0
 
       - name: Validate GitHub Actions YAML & build metadata
         shell: bash
