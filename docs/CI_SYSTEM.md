@@ -83,8 +83,14 @@ paths:
    4-byte-aligned `resources.arsc`, uncompressed page-aligned
    `lib/<abi>/libchrome.so`, v1+v2+v3 signature presence, certificate
    identity, metadata sanity, and version-code monotonicity against the
-   previous release's `metadata.json`. The check list is printed to the
-   publish log; any FAIL stops the release.
+   previous release's `metadata.json`. On top of that it parses the APK's
+   **binary AndroidManifest.xml** and cross-checks the values Android's
+   installer actually reads — package, versionCode, versionName against
+   `metadata.json` (a drift here is exactly the refused-downgrade "App not
+   installed" loop), targetSdkVersion against the Android 14+ install floor,
+   and `extractNativeLibs=false` against the real zip storage of
+   `lib/*.so`. The check list is printed to the publish log; any FAIL stops
+   the release.
 3. **Release-notes delivery** (`chromium-publish.yml`): the notes are written
    to an absolute workspace path and asserted non-empty before publishing.
    Run 49098912612 (v1.1.5 b11) published a bare release page because a

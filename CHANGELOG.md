@@ -3,6 +3,21 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.1.5] - 2026-12-14 (pipeline hardening — "App not installed" root-caused: the b13 APK is perfect, the phone's old pre-Dec-09 install is the wall)
+
+### Diagnosed (from the actual published b13 asset, byte for byte — not from assumptions)
+
+- **The b13 APK that reached the user is bit-perfect and installable by construction.** The exact release asset was downloaded and dissected: 508,121,122 bytes, SHA-256 `5a9c64f1…cd49` matching the release page, every ZIP CRC verifies, binary manifest reads `package=com.quantanium.browser.debug`, `versionCode=938558104` (matches metadata, above b12's 938558100), `versionName=1.1.5 (b13)`, `targetSdkVersion=37`, `extractNativeLibs=false` agreeing with the STORED 16 KB-page-aligned `lib/arm64-v8a/libchrome.so`, and v1+v2+v3 signatures all carrying the stable post-2026-12-09 certificate `f69df813…` (read from the signing block itself, not from CI's claims). Nothing in the file can make Android say "App not installed".
+- **The wall is on the device, not in the APK.** With the forensics above, the remaining variables are device-side: (a) the phone still holds a Quantanium build installed before the 2026-12-09 key rotation — the original crash report predates b11 entirely, so this is the expected state — (b) a corrupted download, or (c) a HyperOS/Play Protect gate. For (a): Android refuses a cross-key in-place update (`INSTALL_FAILED_UPDATE_INCOMPATIBLE`) and HyperOS surfaces it as just **"App not installed"** — so re-downloading 500 MB any number of times can never fix it; one uninstall can. Builds b9→b13 are one unbroken, monotonic, single-certificate chain (verified across their published metadata), so once the old app is removed, every future build updates in place forever.
+- The install guidance listed this at step 5 — invisible to someone staring at "App not installed" after hours of downloading. That ordering was the real defect in our documentation.
+
+### Fixed
+- **Release notes: the uninstall-once step is now step 2** (`engine/tools/render_release_notes.py`), with the exact symptom mapping ("App not installed" = cross-key signature refusal, re-downloading never fixes it), where to find the old app (may be labeled `Quantanium` or `Chromium`), and the pointer to the certificate table in `docs/KEYSTORE_SETUP.md`. The byte-size check moves to step 3 with "second most common cause" wording.
+- **Publish gate now reads the binary AndroidManifest.xml** (`engine/tools/validate_release_apk.py`, check 8): package, versionCode and versionName inside the APK must equal `metadata.json` (which is written by the same pipeline that builds the APK — only the manifest is what Android actually reads, and a versionCode drift there is precisely a refused-downgrade loop), targetSdkVersion must satisfy the Android 14+ install floor (≥ 24), versionCode must fit Android's 32-bit limit, and `extractNativeLibs=false` must match the real zip storage of every `lib/*.so`. Verified against the real b13 asset: 20/20 PASS; negative tests (metadata versionCode corrupted to 1, package changed) correctly FAIL the publish.
+
+### Note
+- No engine change and no rebuild: `VERSION_CODE` (13) equals the newest release (b13), so the dispatcher stays silent for this commit; the hardening rides along with the next real build. The one-shot forensic tool used for the diagnosis lives at `scripts/apk_forensics.py` in the maintainer's workspace, and its manifest-parsing logic is what check 8 now ships in the repo.
+
 ## [1.1.5] - 2026-12-13 (b13 — engine fix: the Google "Update your browser" interstitial, part 2 — the Mobile token is now derived from the device)
 
 ### Diagnosed (from the pinned Chromium 159.0.8154.58 sources, line by line — and from the b12 result)

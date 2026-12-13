@@ -168,35 +168,39 @@ def render(
         "1. Download **only the `Quantanium-*.apk` asset** below. Do not download "
         "`libchrome-*.so.zst` (an internal engine-symbol archive) or "
         "`SHA256SUMS.txt` (a checksum list) — neither is installable.",
+        "2. **One-time step for phones that still have an OLD Quantanium "
+        "(installed before December 9, 2026): uninstall that old app first** "
+        "(long-press its icon → Uninstall; the old app may be labeled "
+        "`Quantanium` or `Chromium`). Builds from before 2026-12-09 were signed "
+        "with a different key, and Android refuses a cross-key update — it "
+        "reports this simply as **\"App not installed\"**, so re-downloading the "
+        "APK never fixes it. Uninstall once, then install the new APK; every "
+        "build made after 2026-12-09 updates in place forever with no uninstall "
+        "(see the certificate table in `docs/KEYSTORE_SETUP.md`).",
     ]
     if size_bytes:
         install_lines.append(
-            f"2. Before installing, open your Files app and check the downloaded "
+            f"3. After the download finishes, open your Files app and check the "
             f"file is exactly **{size_bytes:,} bytes** ({size_bytes / (1024 * 1024):.0f} MB). "
             "A smaller size means the download was interrupted — delete it and "
-            "download again. This is the single most common cause of \"App not "
+            "download again. This is the second most common cause of \"App not "
             "installed\" / \"There was a problem parsing the package\" on a "
             "half-gigabyte APK over mobile data.",
         )
     else:
         install_lines.append(
-            "2. Before installing, compare the downloaded file size against the "
-            "**APK size** row in the table above. A smaller size means the "
-            "download was interrupted — delete it and download again.",
+            "3. After the download finishes, compare the downloaded file size "
+            "against the **APK size** row in the table above. A smaller size "
+            "means the download was interrupted — delete it and download again.",
         )
     install_lines += [
-        "3. Tap the APK and confirm the install prompt. This build updates in "
+        "4. Tap the APK and confirm the install prompt. This build updates in "
         "place over an existing Quantanium debug install and keeps its data.",
-        "4. If HyperOS/MIUI or Play Protect shows a \"blocked\" / \"risky app\" / "
+        "5. If HyperOS/MIUI or Play Protect shows a \"blocked\" / \"risky app\" / "
         "\"unknown source\" warning, choose **Details → Install anyway** (or "
         "enable *Install unknown apps* for your browser/Files app once). This "
         "prompt appears because Quantanium is distributed directly instead of "
         "through an app store — it is not a malware verdict.",
-        "5. If the installer reports a **signature/package conflict** (\"App not "
-        "installed\" right after tapping Install), your device still holds an "
-        "older Quantanium from before the current signing key: uninstall the "
-        "old Quantanium once (this erases its data), then install this APK "
-        "cleanly.",
         "6. If the installer reports **insufficient storage**, free up roughly "
         "1 GB — the APK is ~500 MB and the installed app needs extra room.",
     ]

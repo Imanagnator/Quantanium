@@ -25,7 +25,13 @@ Checks, in order:
      installed" signature conflict users cannot debug;
   6. metadata sanity: package matches the mode, version_code parses;
   7. with --prev-metadata: version_code strictly greater than the previous
-     published release (no accidental downgrade builds).
+     published release (no accidental downgrade builds);
+  8. binary AndroidManifest.xml cross-check: package, versionCode and
+     versionName inside the APK must equal metadata.json, targetSdk must
+     satisfy the Android install floor (>= 24), and extractNativeLibs=false
+     must agree with the actual lib/*.so zip storage. metadata.json is written
+     by the same pipeline that builds the APK — only the manifest is what
+     Android actually reads, so the two are verified against each other.
 
 Every failure prints which check failed and what to do about it. Zero
 third-party dependencies; works on CPython 3.8+.
@@ -47,6 +53,109 @@ EXPECTED_RELEASE_CERT = "09dd6c1baeb564f14c92617bcdc1acd8cc0e0156822a9d73d0157d6
 SIGNATURE_SCHEME_V2 = 0x7109871A
 SIGNATURE_SCHEME_V3 = 0xF05368C0
 SIG_BLOCK_MAGIC = b"APK Sig Block 42"
+
+# Android 15+ refuses to install apps whose targetSdkVersion is below this
+# floor (Android 14 set the floor at 23). Chromium 159 targets 37; this check
+# only guards against a future manifest regression.
+ANDROID_TARGET_SDK_FLOOR = 24
+
+
+def _axml_string_pool(buf: bytes, off: int) -> list[str]:
+    """Parse an Android binary-XML string pool (UTF-8 or UTF-16)."""
+    str_count, _style_count, flags = struct.unpack_from("<III", buf, off + 8)
+    strings_start = struct.unpack_from("<I", buf, off + 20)[0]
+    utf8 = bool(flags & (1 << 8))
+    offsets = struct.unpack_from("<%dI" % str_count, buf, off + 28)
+    base = off + strings_start
+    out: list[str] = []
+    for o in offsets:
+        p = base + o
+        if utf8:
+            # optional 16-bit-style length prefix, then an 8-bit length
+            if buf[p] & 0x80:
+                p += 2
+            else:
+                p += 1
+            if buf[p] & 0x80:
+                n = ((buf[p] & 0x7F) << 8) | buf[p + 1]
+                p += 2
+            else:
+                n = buf[p]
+                p += 1
+            out.append(buf[p:p + n].decode("utf-8", "replace"))
+        else:
+            u16len = struct.unpack_from("<H", buf, p)[0]
+            if u16len & 0x8000:
+                u16len = ((u16len & 0x7FFF) << 16) | struct.unpack_from("<H", buf, p + 2)[0]
+                p += 4
+            else:
+                p += 2
+            out.append(buf[p:p + 2 * u16len].decode("utf-16-le", "replace"))
+    return out
+
+
+def parse_axml_tags(data: bytes) -> dict[str, list[dict]]:
+    """Parse compiled binary XML; return tag name -> list of attribute maps.
+
+    Attribute values are decoded for the types Android manifests actually use
+    (string refs, ints, booleans); anything else keeps a typed placeholder.
+    """
+    strings: list[str] | None = None
+    tags: dict[str, list[dict]] = {}
+    off = 0
+    while off + 8 <= len(data):
+        ctype, hsize, csize = struct.unpack_from("<HHI", data, off)
+        if ctype == 0x0003:  # document wrapper spans the whole buffer
+            off += hsize
+            continue
+        if ctype == 0x0001:
+            strings = _axml_string_pool(data, off)
+        elif ctype == 0x0102:  # start element
+            p = off + hsize
+            name_idx = struct.unpack_from("<I", data, p + 4)[0]
+            attr_start, attr_size, attr_count = struct.unpack_from("<HHH", data, p + 8)
+            tag = strings[name_idx] if strings and name_idx != 0xFFFFFFFF else "?"
+            amap: dict = {}
+            for i in range(attr_count):
+                ao = p + attr_start + i * attr_size
+                _ns, a_name, a_raw = struct.unpack_from("<III", data, ao)
+                _vsize, _res0, v_type, v_data = struct.unpack_from("<HBBI", data, ao + 12)
+                name = strings[a_name] if strings and a_name != 0xFFFFFFFF else "?"
+                raw = strings[a_raw] if strings and a_raw != 0xFFFFFFFF else None
+                if v_type == 0x03:
+                    val = strings[v_data] if strings and v_data < len(strings) else raw
+                elif v_type in (0x10, 0x11):
+                    val = v_data if v_data < 0x80000000 else v_data - (1 << 32)
+                elif v_type == 0x12:
+                    val = bool(v_data)
+                else:
+                    val = raw if raw is not None else ("type:0x%02x,data:%d" % (v_type, v_data))
+                if raw is not None:
+                    val = raw
+                amap[name] = val
+            tags.setdefault(tag, []).append(amap)
+        off += csize
+    return tags
+
+
+def manifest_facts(axml: bytes) -> dict:
+    """Install-relevant attributes straight from the binary manifest."""
+    tags = parse_axml_tags(axml)
+    manifest = (tags.get("manifest") or [{}])[0]
+    uses_sdk = (tags.get("uses-sdk") or [{}])[0]
+    application = (tags.get("application") or [{}])[0]
+    return {
+        "package": manifest.get("package"),
+        "version_code": manifest.get("versionCode"),
+        "version_name": manifest.get("versionName")
+        if isinstance(manifest.get("versionName"), str) else None,
+        "min_sdk": uses_sdk.get("minSdkVersion")
+        if isinstance(uses_sdk.get("minSdkVersion"), int) else None,
+        "target_sdk": uses_sdk.get("targetSdkVersion")
+        if isinstance(uses_sdk.get("targetSdkVersion"), int) else None,
+        "extract_native_libs": application.get("extractNativeLibs")
+        if isinstance(application.get("extractNativeLibs"), bool) else None,
+    }
 
 
 class Report:
@@ -201,9 +310,48 @@ def validate(apk: str, mode: str, metadata_path: str,
                           f"(16KB: {'yes' if aligned16 else 'no'}, 4KB: {'yes' if aligned4 else 'no'})",
                           f"{lib_key} must be uncompressed and page-aligned "
                           "(unaligned native libs fail install on Android 15+)")
+            facts = (manifest_facts(z.read("AndroidManifest.xml"))
+                     if "AndroidManifest.xml" in names else {})
     except zipfile.BadZipFile:
         rep.fail("not a valid ZIP (truncated download or damaged artifact?)")
         return rep
+
+    # 8. binary AndroidManifest.xml cross-check against metadata.json
+    if facts:
+        want_pkg = ("com.quantanium.browser.debug" if mode == "debug"
+                    else "com.quantanium.browser")
+        rep.check(facts.get("package") == want_pkg,
+                  f"manifest package is {facts.get('package')}",
+                  f"manifest package {facts.get('package')!r} != {want_pkg!r} "
+                  "— installs land in the wrong app slot / never update in place")
+        if meta.get("version_code") is not None and facts.get("version_code") is not None:
+            rep.check(int(facts["version_code"]) == int(meta["version_code"]),
+                      f"manifest versionCode equals metadata ({facts['version_code']})",
+                      f"manifest versionCode {facts['version_code']} != metadata "
+                      f"{meta['version_code']} — Android reads the MANIFEST value; "
+                      "a lower value here makes every update a refused downgrade")
+        if int(facts.get("version_code") or 0) > 2147483647:
+            rep.fail("manifest versionCode exceeds the 32-bit Android limit")
+        if meta.get("version_name") and facts.get("version_name"):
+            rep.check(facts["version_name"] == meta["version_name"],
+                      f"manifest versionName equals metadata ({facts['version_name']!r})",
+                      f"manifest versionName {facts['version_name']!r} != metadata "
+                      f"{meta['version_name']!r} — Settings > About would show the "
+                      "wrong build identity")
+        if facts.get("target_sdk") is not None:
+            rep.check(int(facts["target_sdk"]) >= ANDROID_TARGET_SDK_FLOOR,
+                      f"manifest targetSdkVersion {facts['target_sdk']} >= "
+                      f"{ANDROID_TARGET_SDK_FLOOR} (Android install floor)",
+                      f"manifest targetSdkVersion {facts['target_sdk']} < "
+                      f"{ANDROID_TARGET_SDK_FLOOR} — Android 14+ refuses the install")
+    if facts.get("extract_native_libs") is False:
+        with zipfile.ZipFile(apk) as z2:
+            lib_ok = all(i.compress_type == 0 for i in z2.infolist()
+                         if i.filename.startswith("lib/") and i.filename.endswith(".so"))
+        rep.check(lib_ok,
+                  "extractNativeLibs=false matches uncompressed lib/*.so storage",
+                  "manifest says extractNativeLibs=false but some lib/*.so is "
+                  "compressed — install fails with INSTALL_FAILED_INVALID_APK")
 
     # 4/5. signature schemes + certificate identity
     data = open(apk, "rb").read()
