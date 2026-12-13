@@ -166,35 +166,40 @@ jobs:
           # Validate the APK the same way Android will: ZIP integrity,
           # signature schemes, certificate identity, version metadata. A
           # publish gate stops a structurally uninstallable APK from ever
-          # reaching the user.
+          # reaching the user. Bundle (AAB) builds carry no .apk — the gate
+          # skips the APK checks for them instead of failing the publish.
           # Best-effort monotonicity check: download the previous published
           # release's metadata.json (a 1 KB asset — no 500 MB download) and
           # let the validator prove this build's version_code strictly
           # increases over what users already have. Anything missing (first
           # release, no metadata asset on old releases) skips the check
           # gracefully; nothing here can fail the release on a network hiccup.
-          PREV_METADATA_ARG=""
-          PREV_TAG="$(gh api "/repos/${REPO}/releases?per_page=30" \
-            | jq -r --arg tag "$TAG" '[.[] | select(.draft == false and .tag_name != $tag)] | first | .tag_name // empty' 2>/dev/null || true)"
-          if [ -n "$PREV_TAG" ]; then
-            PREV_ASSET_URL="$(gh api "/repos/${REPO}/releases/tags/$PREV_TAG" \
-              | jq -r '.assets[] | select(.name == "metadata.json") | .browser_download_url' 2>/dev/null | head -n1 || true)"
-            if [ -n "$PREV_ASSET_URL" ]; then
-              if gh api -H "Accept: application/octet-stream" "$PREV_ASSET_URL" > prev-release-metadata.json 2>/dev/null \
-                 && python3 -c "import json,sys; json.load(open('prev-release-metadata.json'))" 2>/dev/null; then
-                PREV_METADATA_ARG="--prev-metadata prev-release-metadata.json"
-                echo "[quantanium] monotonicity check against previous release $PREV_TAG"
-              else
-                echo "[quantanium] previous release $PREV_TAG has no readable metadata.json; skipping monotonicity check"
+          if [ -n "$APK_FILE" ]; then
+            PREV_METADATA_ARG=""
+            PREV_TAG="$(gh api "/repos/${REPO}/releases?per_page=30" \
+              | jq -r --arg tag "$TAG" '[.[] | select(.draft == false and .tag_name != $tag)] | first | .tag_name // empty' 2>/dev/null || true)"
+            if [ -n "$PREV_TAG" ]; then
+              PREV_ASSET_URL="$(gh api "/repos/${REPO}/releases/tags/$PREV_TAG" \
+                | jq -r '.assets[] | select(.name == "metadata.json") | .browser_download_url' 2>/dev/null | head -n1 || true)"
+              if [ -n "$PREV_ASSET_URL" ]; then
+                if gh api -H "Accept: application/octet-stream" "$PREV_ASSET_URL" > prev-release-metadata.json 2>/dev/null \
+                   && python3 -c "import json,sys; json.load(open('prev-release-metadata.json'))" 2>/dev/null; then
+                  PREV_METADATA_ARG="--prev-metadata prev-release-metadata.json"
+                  echo "[quantanium] monotonicity check against previous release $PREV_TAG"
+                else
+                  echo "[quantanium] previous release $PREV_TAG has no readable metadata.json; skipping monotonicity check"
+                fi
               fi
             fi
+            python3 "$GITHUB_WORKSPACE/engine/tools/validate_release_apk.py" \
+              --apk "$APK_FILE" \
+              --mode "$QUANTANIUM_MODE" \
+              --metadata metadata.json \
+              $PREV_METADATA_ARG
+            echo "[quantanium] publish gate: APK validated (zip, signatures, cert identity, metadata)"
+          else
+            echo "[quantanium] no Quantanium-*.apk in this artifact (bundle build); APK publish gate skipped"
           fi
-          python3 "$GITHUB_WORKSPACE/engine/tools/validate_release_apk.py" \
-            --apk "$APK_FILE" \
-            --mode "$QUANTANIUM_MODE" \
-            --metadata metadata.json \
-            $PREV_METADATA_ARG
-          echo "[quantanium] publish gate: APK validated (zip, signatures, cert identity, metadata)"
 
           echo "pin=$CHROMIUM_PIN" >> "$GITHUB_OUTPUT"
           echo "q_ver=$QUANTANIUM_VERSION" >> "$GITHUB_OUTPUT"
