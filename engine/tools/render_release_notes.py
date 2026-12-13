@@ -21,20 +21,31 @@ import re
 import subprocess
 
 
-def extract_changelog_section(changelog_path: str, version: str) -> str:
-    """Return the body of the '## [<version>]' section, or '' when absent."""
+def extract_changelog_section(changelog_path: str, version: str, build_code: str = "") -> str:
+    """Return the body of the '## [<version>]' section, or '' when absent.
+
+    One version can ship several builds (app-code builds and pipeline-only
+    entries all share the same '[1.1.5]' heading style), so the first plain
+    match is not necessarily the section describing THIS build. When
+    build_code is given, a heading that names it — '## [1.1.5] ... (b11 —'
+    — wins; only when no heading names the build does the first version
+    heading apply (the pre-build-tag behaviour, kept for compatibility).
+    """
     if not version or not os.path.isfile(changelog_path):
         return ""
     with open(changelog_path, encoding="utf-8") as f:
         lines = f.read().splitlines()
     heading = re.compile(r"^##\s*\[" + re.escape(version) + r"\]")
-    start = None
-    for i, line in enumerate(lines):
-        if heading.match(line):
-            start = i
-            break
-    if start is None:
+    starts = [i for i, line in enumerate(lines) if heading.match(line)]
+    if not starts:
         return ""
+    start = starts[0]
+    if build_code:
+        build_tag = re.compile(r"\bb" + re.escape(str(int(build_code))) + r"\b")
+        for i in starts:
+            if build_tag.search(lines[i]):
+                start = i
+                break
     body: list[str] = []
     for line in lines[start + 1 :]:
         if re.match(r"^##\s*\[", line):
@@ -96,7 +107,7 @@ def render(
     notes: list[str] = []
 
     notes.append(f"## {title_anchor} — what changed")
-    section = extract_changelog_section(changelog_path, version)
+    section = extract_changelog_section(changelog_path, version, build_code)
     if section:
         notes.append(section)
     else:
