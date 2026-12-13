@@ -74,6 +74,8 @@ jobs:
         shell: bash
         env:
           FORCE_DRAFT: ${{ inputs.draft }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           cd publish-dist
@@ -130,9 +132,16 @@ jobs:
           # Release notes come from a versioned, locally-testable tool so the
           # published page always carries the real CHANGELOG section, a plain
           # explanation of the signing mode (and why debug builds are marked
-          # Pre-release), and the APK certificate fingerprint.
-          # NOTE: this step runs inside publish-dist/, so the tool and the
-          # changelog are addressed via $GITHUB_WORKSPACE.
+          # Pre-release), the APK size + certificate fingerprint, and the
+          # phone-side install decision tree.
+          # NOTE: this step runs inside publish-dist/. The notes are written
+          # to an ABSOLUTE workspace path — run 49098912612 shipped a bare
+          # release page because a relative body_path was resolved from the
+          # workspace root (ENOENT) and action-gh-release silently fell back
+          # to an empty body. Absolute path + the non-empty assert below make
+          # that failure impossible to repeat silently.
+          RELEASE_NOTES="$GITHUB_WORKSPACE/quantanium-release-notes.md"
+          rm -f "$RELEASE_NOTES"
           python3 "$GITHUB_WORKSPACE/engine/tools/render_release_notes.py" \
             --version "$QUANTANIUM_VERSION" \
             --build "$QUANTANIUM_BUILD_CODE" \
@@ -146,7 +155,46 @@ jobs:
             --repo "${{ github.repository }}" \
             --apk "$APK_FILE" \
             --changelog "$GITHUB_WORKSPACE/CHANGELOG.md" \
-            --out release-notes.md
+            --out "$RELEASE_NOTES"
+          if [ ! -s "$RELEASE_NOTES" ]; then
+            echo "[quantanium] FATAL: release notes are empty or missing at $RELEASE_NOTES" >&2
+            echo "[quantanium] Publishing without notes is how the b11 install-support page was lost. Fail loudly instead." >&2
+            exit 1
+          fi
+          echo "notes=$RELEASE_NOTES" >> "$GITHUB_OUTPUT"
+
+          # Validate the APK the same way Android will: ZIP integrity,
+          # signature schemes, certificate identity, version metadata. A
+          # publish gate stops a structurally uninstallable APK from ever
+          # reaching the user.
+          # Best-effort monotonicity check: download the previous published
+          # release's metadata.json (a 1 KB asset — no 500 MB download) and
+          # let the validator prove this build's version_code strictly
+          # increases over what users already have. Anything missing (first
+          # release, no metadata asset on old releases) skips the check
+          # gracefully; nothing here can fail the release on a network hiccup.
+          PREV_METADATA_ARG=""
+          PREV_TAG="$(gh api "/repos/${REPO}/releases?per_page=30" \
+            | jq -r --arg tag "$TAG" '[.[] | select(.draft == false and .tag_name != $tag)] | first | .tag_name // empty' 2>/dev/null || true)"
+          if [ -n "$PREV_TAG" ]; then
+            PREV_ASSET_URL="$(gh api "/repos/${REPO}/releases/tags/$PREV_TAG" \
+              | jq -r '.assets[] | select(.name == "metadata.json") | .browser_download_url' 2>/dev/null | head -n1 || true)"
+            if [ -n "$PREV_ASSET_URL" ]; then
+              if gh api -H "Accept: application/octet-stream" "$PREV_ASSET_URL" > prev-release-metadata.json 2>/dev/null \
+                 && python3 -c "import json,sys; json.load(open('prev-release-metadata.json'))" 2>/dev/null; then
+                PREV_METADATA_ARG="--prev-metadata prev-release-metadata.json"
+                echo "[quantanium] monotonicity check against previous release $PREV_TAG"
+              else
+                echo "[quantanium] previous release $PREV_TAG has no readable metadata.json; skipping monotonicity check"
+              fi
+            fi
+          fi
+          python3 "$GITHUB_WORKSPACE/engine/tools/validate_release_apk.py" \
+            --apk "$APK_FILE" \
+            --mode "$QUANTANIUM_MODE" \
+            --metadata metadata.json \
+            $PREV_METADATA_ARG
+          echo "[quantanium] publish gate: APK validated (zip, signatures, cert identity, metadata)"
 
           echo "pin=$CHROMIUM_PIN" >> "$GITHUB_OUTPUT"
           echo "q_ver=$QUANTANIUM_VERSION" >> "$GITHUB_OUTPUT"
@@ -174,7 +222,9 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: "Quantanium v${{ steps.meta.outputs.q_ver }} (build ${{ steps.meta.outputs.build_code }})${{ steps.meta.outputs.mode == 'debug' && ' — debug preview' || '' }}"
-          body_path: release-notes.md
+          # Absolute path — see the notes step; a relative path here is what
+          # silently dropped the full release notes of v1.1.4 b10 / v1.1.5 b11.
+          body_path: ${{ github.workspace }}/quantanium-release-notes.md
           draft: ${{ steps.meta.outputs.draft == 'true' }}
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           make_latest: ${{ steps.meta.outputs.make_latest }}
@@ -183,4 +233,5 @@ jobs:
             publish-dist/*.apk
             publish-dist/*.aab
             publish-dist/SHA256SUMS.txt
+            publish-dist/metadata.json
             publish-dist/symbols/*

@@ -494,6 +494,61 @@ fi
     sha256sum "$OUT_NAME" > SHA256SUMS.txt
 )
 
+# metadata.json — machine-readable identity of exactly what was packaged,
+# shipped as a release asset and enforced by the publish gate
+# (engine/tools/validate_release_apk.py). It carries the values Android
+# actually checks at install time (certificate digest, version code) so the
+# publisher — and the user reading the release page — can prove an APK is
+# installable without downloading 500 MB first. Written with python3 so the
+# JSON is always valid; a broken metadata file fails the build here rather
+# than confusing the publish gate later.
+python3 - "$RELEASE_DIR" "$OUT_NAME" "$ENGINE_BUILD_MODE" "$QUANTANIUM_TARGET_CPU" \
+    "$QUANTANIUM_KIND" "$QUANTANIUM_VERSION" "$QUANTANIUM_APK_VERSION_CODE" \
+    "$CHROMIUM_PIN" "$DIAG_DIR" <<'PYEOF'
+import hashlib, json, os, re, sys
+
+(release_dir, out_name, mode, arch, kind, version, version_code,
+ chromium_pin, diag_dir) = sys.argv[1:10]
+apk = os.path.join(release_dir, out_name)
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(4 * 1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+cert = ""
+cert_txt = os.path.join(diag_dir, "cert.txt") if diag_dir else ""
+if os.path.isfile(cert_txt):
+    m = re.search(r"certificate SHA-256 digest:\s*([0-9a-fA-F]{64})",
+                  open(cert_txt, encoding="utf-8", errors="replace").read())
+    if m:
+        cert = m.group(1).lower()
+
+from datetime import datetime, timezone
+meta = {
+    "schema": "quantanium-release-metadata/1",
+    "package": "com.quantanium.browser.debug" if mode == "debug" else "com.quantanium.browser",
+    "version_name": version,
+    "version_code": int(version_code or 0),
+    "mode": mode,
+    "arch": arch,
+    "kind": kind,
+    "chromium_pin": chromium_pin,
+    "apk_file": os.path.basename(apk),
+    "apk_size_bytes": os.path.getsize(apk) if os.path.isfile(apk) else 0,
+    "apk_sha256": sha256_file(apk) if os.path.isfile(apk) else "",
+    "signing_cert_sha256": cert,
+    "created_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+}
+with open(os.path.join(release_dir, "metadata.json"), "w", encoding="utf-8") as f:
+    json.dump(meta, f, indent=2)
+    f.write("\n")
+print(f"[quantanium] wrote metadata.json (version_code={meta['version_code']}, "
+      f"size={meta['apk_size_bytes']}, cert={meta['signing_cert_sha256'][:16] or 'unknown'})")
+PYEOF
+
 mkdir -p "$RELEASE_DIR/symbols"
 if [ -f "$SRC_DIR/out/Default/apks/ChromePublic.apk.mapping" ]; then
     cp "$SRC_DIR/out/Default/apks/ChromePublic.apk.mapping" \

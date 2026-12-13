@@ -18,7 +18,7 @@ only you hold.
 
 | Channel | Package | Key | APK name contains | GitHub shows |
 | --- | --- | --- | --- | --- |
-| Debug preview | `com.quantanium.browser.debug` | committed public debug key (`engine/keys/quantanium-debug.keystore`) | `-debug` | orange **Pre-release** badge |
+| Debug preview | `com.quantanium.browser.debug` | Chromium public debug key (`f69df813…`, delivered via the `DEBUG_KEYSTORE_BASE64` secret; see the key history below) | `-debug` | orange **Pre-release** badge |
 | Stable release | `com.quantanium.browser` | private release keystore (GitHub secrets) | `-release` | full release, can take **Latest** |
 
 The two packages are different apps: a stable release installs **alongside**
@@ -66,7 +66,20 @@ apksigner verify --print-certs Quantanium-vX.Y.Z-bN-arm64-release.apk
 ```
 
 Every stable release of Quantanium shows the same certificate SHA-256 listed
-above; every debug build shows the committed debug key's.
+above; every debug build shows the Chromium public debug key's (`f69df813…`,
+see the history below).
+
+### Signing-identity gate (added after the v1.1.5 install reports)
+
+Both packaging (`engine/lib.sh`, `assert_apk_identity`) and publishing
+(`engine/tools/validate_release_apk.py`) verify the APK's certificate against
+the expected identity for its mode and **fail the build loudly** on any
+drift. Reason: Android refuses an in-place update signed by a different key,
+so a silently drifted identity ships an APK that every existing user sees as
+"App not installed". The committed `engine/keys/quantanium-debug.keystore`
+(`1259a881…`) is a different identity from the shipped one — if the
+`DEBUG_KEYSTORE_BASE64` secret is ever removed and the fallback keystore
+would take over, the gate stops the release instead of shipping it.
 
 ### Debug APK certificate history (for install-conflict diagnosis)
 
@@ -77,7 +90,7 @@ key. Quantanium debug builds have used exactly two keys:
 | --- | --- |
 | 2026-12-09 onward (`f69df813…`) | `f69df813250726beb5f621905e35c37f1ec5826749cb9d4e6857f5e4de430f2f` |
 | up to 2026-12-08 (`4f37da41…`) | `4f37da4110cc45696b8e779ed8cd977a7c3d868b7ed93b2b4601f19a2e3e58af` |
-| committed fallback keystore (only if the secret is ever removed) | `1259a88174cd8a88b075029e81fddbc30c248e00bdd2faa1436df0137f3f8460` |
+| committed fallback keystore (only if the secret is ever removed) | `1259a88174cd8a88b075029e81fcdbc30c248e00bdd2faa1436df0137f3f8460` |
 
 If installing a new APK reports a signature conflict and your installed build
 predates 2026-12-09, uninstall the old app **once**; every build after that

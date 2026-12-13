@@ -51,7 +51,8 @@ job instead of sitting as an unexplained red X.
 
 ## Stable vs Pre-release: the two signing modes
 
-- **debug** (default): signed with the committed public debug key, package
+- **debug** (default): signed with the Chromium public debug key
+  (`f69df813…`, delivered via the `DEBUG_KEYSTORE_BASE64` secret), package
   `com.quantanium.browser.debug`. The Publisher marks it **Pre-release** so it
   never takes the *Latest stable* slot — that badge is deliberate, not a
   failure state.
@@ -60,6 +61,45 @@ job instead of sitting as an unexplained red X.
   private release keystore, package `com.quantanium.browser`, published as a
   full release. Until the secrets exist, a release-mode build fast-fails at
   Stage 01 with instructions instead of shipping an unsigned APK.
+
+## The installability gates (added after the v1.1.5 "can't install" reports)
+
+A 500 MB APK can be perfect on the server and still fail to install on a
+phone: a truncated download, a signing identity that drifted from what is
+already installed, or a version-code downgrade all produce nothing but a
+bare "App not installed" on the device. Three guards now close each of those
+paths:
+
+1. **Signing-identity gate** (`engine/lib.sh`, `assert_apk_identity`, run
+   right after both APK signing paths): reads the certificate digest the way
+   Android does and compares it to the shipped identity for the mode
+   (`f69df813…` debug / `09dd6c1b…` release). Any drift — e.g. the
+   `DEBUG_KEYSTORE_BASE64` secret disappearing so the committed fallback
+   keystore (a different identity, `1259a881…`) would take over — fails the
+   build with the exact fix in the message instead of shipping an APK that
+   cannot update any existing install.
+2. **Publish gate** (`engine/tools/validate_release_apk.py`, run by the
+   Publisher before a release is created): ZIP CRC integrity, uncompressed
+   4-byte-aligned `resources.arsc`, uncompressed page-aligned
+   `lib/<abi>/libchrome.so`, v1+v2+v3 signature presence, certificate
+   identity, metadata sanity, and version-code monotonicity against the
+   previous release's `metadata.json`. The check list is printed to the
+   publish log; any FAIL stops the release.
+3. **Release-notes delivery** (`chromium-publish.yml`): the notes are written
+   to an absolute workspace path and asserted non-empty before publishing.
+   Run 49098912612 (v1.1.5 b11) published a bare release page because a
+   relative `body_path` resolved from the workspace root (ENOENT) and
+   `action-gh-release` silently fell back to an empty body — the notes are
+   also where the per-release install decision tree lives (exact APK size,
+   only-the-`.apk`-asset warning, HyperOS/Play Protect handling, the
+   uninstall-once fallback), so losing them loses the user's
+   troubleshooting instructions.
+
+Every release ships a small `metadata.json` asset (written by the packaging
+stage, `quantanium-release-metadata/1` schema) recording package, version
+name/code, APK size, SHA-256 and signing-certificate digest — the publish
+gate cross-checks the APK against it, so a future "can't install" report can
+be answered by comparing one small file instead of downloading 500 MB.
 
 ## The compile gate's JDK rule
 

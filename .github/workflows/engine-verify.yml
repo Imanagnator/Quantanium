@@ -69,6 +69,7 @@ jobs:
             engine/tools/check_patches.py engine/tools/check_java_imports.py \
             engine/tools/export_java_stubs.py engine/tools/compile_check_java.py \
             engine/tools/render_release_notes.py \
+            engine/tools/validate_release_apk.py \
             engine/tools/ci_doctor.py \
             engine/tools/google_scan.py \
             engine/tools/license_audit.py

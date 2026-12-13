@@ -110,6 +110,11 @@ def render(
         return "\n".join(lines)
 
     notes.append("## Build metadata")
+    size_mb = ""
+    size_bytes = 0
+    if apk_path and os.path.isfile(apk_path):
+        size_bytes = os.path.getsize(apk_path)
+        size_mb = f" ({size_bytes / (1024 * 1024):.0f} MB)"
     notes.append(block(
         "| Field | Value |",
         "| --- | --- |",
@@ -117,6 +122,7 @@ def render(
         f"| **Chromium Engine** | `{pin}` |",
         f"| **Package ID** | `{package}` |",
         f"| **ABI / Format** | `{arch}` / `{kind}` |",
+        f"| **APK size** | {size_bytes:,} bytes{size_mb} — check the downloaded file shows this exact size |",
         f"| **Signing** | {'debug keystore (public, committed) — Pre-release' if is_debug else 'private release keystore (GitHub secret) — Stable'} |",
         f"| **SHA-256 (APK)** | `{sha}` |",
         f"| **Build Run** | #{run_id} |",
@@ -146,6 +152,45 @@ def render(
         )
 
     digest = apk_cert_sha256(apk_path)
+    notes.append("## Install on your phone (works on stock Android and HyperOS/MIUI)")
+    install_lines = [
+        "1. Download **only the `Quantanium-*.apk` asset** below. Do not download "
+        "`libchrome-*.so.zst` (an internal engine-symbol archive) or "
+        "`SHA256SUMS.txt` (a checksum list) — neither is installable.",
+    ]
+    if size_bytes:
+        install_lines.append(
+            f"2. Before installing, open your Files app and check the downloaded "
+            f"file is exactly **{size_bytes:,} bytes** ({size_bytes / (1024 * 1024):.0f} MB). "
+            "A smaller size means the download was interrupted — delete it and "
+            "download again. This is the single most common cause of \"App not "
+            "installed\" / \"There was a problem parsing the package\" on a "
+            "half-gigabyte APK over mobile data.",
+        )
+    else:
+        install_lines.append(
+            "2. Before installing, compare the downloaded file size against the "
+            "**APK size** row in the table above. A smaller size means the "
+            "download was interrupted — delete it and download again.",
+        )
+    install_lines += [
+        "3. Tap the APK and confirm the install prompt. This build updates in "
+        "place over an existing Quantanium debug install and keeps its data.",
+        "4. If HyperOS/MIUI or Play Protect shows a \"blocked\" / \"risky app\" / "
+        "\"unknown source\" warning, choose **Details → Install anyway** (or "
+        "enable *Install unknown apps* for your browser/Files app once). This "
+        "prompt appears because Quantanium is distributed directly instead of "
+        "through an app store — it is not a malware verdict.",
+        "5. If the installer reports a **signature/package conflict** (\"App not "
+        "installed\" right after tapping Install), your device still holds an "
+        "older Quantanium from before the current signing key: uninstall the "
+        "old Quantanium once (this erases its data), then install this APK "
+        "cleanly.",
+        "6. If the installer reports **insufficient storage**, free up roughly "
+        "1 GB — the APK is ~500 MB and the installed app needs extra room.",
+    ]
+    notes.append("\n".join(install_lines))
+
     notes.append("## Verify your download")
     verify_lines: list[str] = []
     if sha:

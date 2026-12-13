@@ -24,16 +24,26 @@ EOF
 prepare_debug_keys() {
     local dir="$SCRIPT_DIR/.keys"
     mkdir -p "$dir"
+    # Identity contract (docs/KEYSTORE_SETUP.md, "The two debug keys"):
+    # every shipped debug release since 2026-12-09 is signed with the
+    # Chromium public debug key (f69df813...) delivered via the
+    # DEBUG_KEYSTORE_BASE64 secret. The committed engine/keys/
+    # quantanium-debug.keystore (1259a881...) is a DIFFERENT identity: it
+    # only takes effect when the secret is missing, and a build signed with
+    # it would stop installing over every existing Quantanium debug install
+    # (Android reports a signature conflict). assert_apk_identity() below
+    # now turns exactly that flip into a loud build failure instead of a
+    # silently uninstallable APK.
     if [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
         printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 -d > "$dir/debug.keystore"
         echo "[quantanium] debug keystore source: DEBUG_KEYSTORE_BASE64 secret" >&2
     elif [ -f "$SCRIPT_DIR/keys/quantanium-debug.keystore" ]; then
         # Deterministic fallback: the repository ships a dedicated debug
         # keystore (engine/keys/quantanium-debug.keystore, password android,
-        # alias androiddebugkey). Using it keeps every debug APK signed with
-        # the same key even when the DEBUG_KEYSTORE_BASE64 secret is missing,
-        # so installs never hit a signature conflict between builds. It only
-        # takes effect when the secret is absent; the secret always wins.
+        # alias androiddebugkey) so the signing input is at least stable
+        # across runners when the secret is absent. NOTE: its identity is
+        # NOT the shipped one (see above); assert_apk_identity() will fail
+        # the build rather than publish it.
         cp "$SCRIPT_DIR/keys/quantanium-debug.keystore" "$dir/debug.keystore"
         echo "[quantanium] debug keystore source: committed engine/keys/quantanium-debug.keystore" >&2
     elif [ ! -f "$dir/debug.keystore" ]; then
@@ -177,6 +187,61 @@ run_apksigner() {
     fi
 }
 
+# assert_apk_identity <apk> <mode> — the signing-identity gate.
+#
+# Android allows an in-place update ONLY when the new APK is signed with the
+# same certificate as the installed one. Shipping a build whose certificate
+# drifted from the identity the installed Quantanium builds carry is therefore
+# the single most expensive packaging mistake this pipeline can make: every
+# user sees "app not installed" and nothing in the logs explains it.
+#
+# The gate reads the certificate digest the same way Android does (apksigner
+# verify --print-certs) and compares it against the identity each mode MUST
+# ship:
+#   debug   -> Chromium public debug key f69df813... (every debug release
+#              since 2026-12-09; overridden by QUANTANIUM_EXPECTED_DEBUG_CERT)
+#   release -> Quantanium release keystore 09dd6c1b...
+#              (docs/KEYSTORE_SETUP.md; overridden by
+#              QUANTANIUM_EXPECTED_RELEASE_CERT)
+# Missing apksigner cannot be checked here — the caller verifies separately
+# and the failure mode prints a warning instead of aborting.
+assert_apk_identity() {
+    local apk="$1"
+    local mode="$2"
+    local expected
+    if [ "$mode" = "release" ]; then
+        expected="${QUANTANIUM_EXPECTED_RELEASE_CERT:-09dd6c1baeb564f14c92617bcdc1acd8cc0e0156822a9d73d0157d6a36800caf}"
+    else
+        expected="${QUANTANIUM_EXPECTED_DEBUG_CERT:-f69df813250726beb5f621905e35c37f1ec5826749cb9d4e6857f5e4de430f2f}"
+    fi
+    local signer
+    signer=$(find_apksigner || true)
+    if [ -z "$signer" ]; then
+        echo "[quantanium] WARNING: apksigner unavailable; cannot verify the APK" >&2
+        echo "[quantanium] signing identity of $apk. Ship blocked manually until verified." >&2
+        return 0
+    fi
+    local actual
+    actual=$(run_apksigner "$signer" verify --print-certs "$apk" 2>/dev/null \
+        | sed -n 's/.*certificate SHA-256 digest: //p' | head -n1 || true)
+    if [ -z "$actual" ]; then
+        echo "[quantanium] FATAL: could not read the signing certificate of $apk;" >&2
+        echo "[quantanium] refusing to ship an APK whose identity cannot be proven." >&2
+        return 1
+    fi
+    if [ "$actual" != "$expected" ]; then
+        echo "[quantanium] FATAL: signing identity drift detected on $apk" >&2
+        echo "[quantanium]   expected: $expected" >&2
+        echo "[quantanium]   actual:   $actual" >&2
+        echo "[quantanium] An APK signed by '$actual' will NOT install over the" >&2
+        echo "[quantanium] Quantanium builds users already have ('$expected' identity)." >&2
+        echo "[quantanium] Fix: restore the DEBUG_KEYSTORE_BASE64 secret (debug) or the" >&2
+        echo "[quantanium] UPLOAD_KEYSTORE_BASE64 secret (release) to the documented key." >&2
+        return 1
+    fi
+    echo "[quantanium] signing identity verified: ${actual:0:16}... (matches the shipped identity)" >&2
+}
+
 sign_apk_release() {
     local input_apk="$1"
     local output_apk="$2"
@@ -206,6 +271,7 @@ sign_apk_release() {
         exit 1
     }
     rm -f "$aligned_tmp" "${output_apk}.idsig"
+    assert_apk_identity "$output_apk" "release"
 }
 
 sign_apk_debug() {
@@ -219,14 +285,17 @@ sign_apk_debug() {
         # Debug APKs are signed by the Chromium build itself: finalize_apk
         # applies the checked-in build/android/debug.keystore during
         # chrome_public_apk__create. That keystore is Chromium's well-known
-        # PUBLIC debug key, which differs from Quantanium's own debug key, so
-        # an APK shipped this way cannot update an existing Quantanium install
-        # (Android reports a signature conflict). This path is a last resort
-        # only; find_apksigner covers the CIPD-pinned build tools first.
+        # PUBLIC debug key (f69df813...) — the SAME identity the
+        # DEBUG_KEYSTORE_BASE64 secret carries, so an APK shipped this way
+        # still updates in place over existing Quantanium debug installs.
+        # It stays a last resort because the identity is then only as stable
+        # as Chromium's checked-in keystore for the pinned tag;
+        # assert_apk_identity() still refuses to ship a drift when apksigner
+        # is available to check it.
         echo "[quantanium] WARNING: apksigner not found; shipping the APK with" >&2
-        echo "[quantanium] Chromium's public debug signature — this build will NOT" >&2
-        echo "[quantanium] install over existing Quantanium debug builds (signature" >&2
-        echo "[quantanium] conflict). Prefer a runner where apksigner is available." >&2
+        echo "[quantanium] Chromium's build-time debug signature (identity is the" >&2
+        echo "[quantanium] shipped one today; verify manually when apksigner is" >&2
+        echo "[quantanium] unavailable). Prefer a runner where apksigner exists." >&2
         cp "$aligned_tmp" "$output_apk"
         rm -f "$aligned_tmp"
         return 0
@@ -244,6 +313,7 @@ sign_apk_debug() {
         exit 1
     }
     rm -f "$aligned_tmp" "${output_apk}.idsig"
+    assert_apk_identity "$output_apk" "debug"
 }
 
 sign_bundle_release() {
