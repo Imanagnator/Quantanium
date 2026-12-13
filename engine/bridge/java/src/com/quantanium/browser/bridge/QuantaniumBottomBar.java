@@ -5,206 +5,531 @@ package com.quantanium.browser.bridge;
 
 import android.app.Activity;
 import android.content.res.ColorStateList;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-
-import androidx.annotation.NonNull;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
-
-import com.quantanium.browser.api.QuantaniumCore;
-import com.quantanium.browser.api.Subscription;
-
+import androidx.annotation.ColorInt;
+import androidx.appcompat.widget.TooltipCompat;
+import androidx.core.widget.ImageViewCompat;
+import org.chromium.base.Callback;
+import org.chromium.base.CallbackController;
+import org.chromium.base.supplier.MonotonicObservableSupplier;
+import org.chromium.base.supplier.NonNullObservableSupplier;
+import org.chromium.base.supplier.ObservableSuppliers;
+import org.chromium.base.supplier.OneshotSupplier;
+import org.chromium.build.annotations.NullMarked;
+import org.chromium.build.annotations.Nullable;
+import org.chromium.chrome.browser.ActivityTabProvider;
+import org.chromium.chrome.browser.browser_controls.BottomControlsStacker;
+import org.chromium.chrome.browser.layouts.LayoutStateProvider;
+import org.chromium.chrome.browser.layouts.LayoutType;
+import org.chromium.chrome.browser.tab.CurrentTabObserver;
+import org.chromium.chrome.browser.tab.Tab;
+import org.chromium.chrome.browser.tab.TabObserver;
+import org.chromium.chrome.browser.tabmodel.TabModel;
+import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+import org.chromium.chrome.browser.theme.ThemeColorProvider;
 import org.chromium.chrome.browser.toolbar.R;
+import org.chromium.chrome.browser.toolbar.ToolbarTabController;
+import org.chromium.chrome.browser.toolbar.bottom.BottomControlsContentDelegate;
+import org.chromium.chrome.browser.toolbar.bottom.BottomControlsCoordinator;
 import org.chromium.chrome.browser.ui.android.bars_common.TabSwitcherDrawable;
+import org.chromium.chrome.browser.ui.appmenu.AppMenuCoordinator;
+import org.chromium.chrome.browser.ui.appmenu.AppMenuHandler;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 import org.chromium.components.browser_ui.styles.ChromeColors;
 import org.chromium.ui.widget.ChromeImageButton;
+import org.chromium.url.GURL;
 
 /**
- * Quantanium's bottom navigation bar, built natively inside chrome_java so
- * it uses Chromium's own toolbar resources instead of hand-drawn stand-ins:
+ * Native Chromium {@link BottomControlsContentDelegate} for Quantanium's bottom
+ * navigation bar (Back, Forward, Home, Tabs, Menu).
  *
- * <ul>
- *   <li>Real toolbar icons ({@code btn_back}, {@code btn_forward},
- *       {@code ic_home_24dp}, {@code ic_more_vert_24dp}) and the real
- *       {@link TabSwitcherDrawable} that draws the stacked-cards glyph with
- *       the live tab count badge, exactly like the top toolbar.</li>
- *   <li>Real toolbar colors: the surface from
- *       {@link ChromeColors#getDefaultThemeColor} and the icon tint from
- *       {@link ChromeColors#getPrimaryIconTint}, switching with incognito.</li>
- *   <li>Native toolbar metrics: the exact toolbar height and the borderless
- *       ripple background the toolbar buttons use.</li>
- * </ul>
- *
- * <p>The bar is a flat, full-width surface flush with the screen bottom; the
- * system navigation-bar inset is absorbed as bottom padding (the same surface
- * color continues behind the system buttons), exactly like a native bottom
- * toolbar. The OS navigation bar is never hidden — the bar coexists with it.
+ * <p>Hosted inside {@code R.id.bottom_app_bar_container_stub} ({@link
+ * BottomControlsCoordinator}) by {@code ToolbarManager}, so Chromium's own
+ * compositor scene layer, {@link BottomControlsStacker}, {@code
+ * EdgeToEdgeBottomChin}, top hairline shadow, fullscreen/IME/Hub hiding, and
+ * {@code BottomUiThemeColorProvider} drive layout, scroll-off, and theming
+ * directly without a window overlay.
  */
-public final class QuantaniumBottomBar {
+@NullMarked
+public final class QuantaniumBottomBar
+    implements BottomControlsContentDelegate,
+        ThemeColorProvider.ThemeColorObserver,
+        ThemeColorProvider.TintObserver {
   private static final String BAR_TAG = "quantanium_bottom_bar";
-  private static final float DISABLED_ALPHA = 0.4f;
 
-  private QuantaniumBottomBar() {}
+  private final Activity mActivity;
+  private final ViewGroup mContainer;
+  private final ThemeColorProvider mThemeColorProvider;
+  private final ToolbarTabController mToolbarTabController;
+  private final OneshotSupplier<AppMenuCoordinator> mAppMenuCoordinatorSupplier;
+  private final OneshotSupplier<LayoutStateProvider> mLayoutStateProviderSupplier;
+  private final MonotonicObservableSupplier<TabModelSelector> mTabModelSelectorSupplier;
+  private final NonNullObservableSupplier<Boolean> mOmniboxFocusStateSupplier;
+  private final Runnable mOpenTabSwitcherHandler;
 
-  /** Builds and attaches the bar if this activity does not already have one. */
-  public static void attach(@NonNull Activity activity, @NonNull QuantaniumCore core) {
-    if (activity.isFinishing() || activity.isDestroyed()) {
-      return;
+  private final LinearLayout mBar;
+  private final ChromeImageButton mBackButton;
+  private final ChromeImageButton mForwardButton;
+  private final ChromeImageButton mHomeButton;
+  private final ChromeImageButton mTabsButton;
+  private final ChromeImageButton mMenuButton;
+  private TabSwitcherDrawable mTabSwitcherDrawable;
+
+  private final CallbackController mCallbackController = new CallbackController();
+  private final CurrentTabObserver mCurrentTabObserver;
+  private final LayoutStateProvider.LayoutStateObserver mLayoutStateObserver;
+  private final Callback<Boolean> mOmniboxFocusObserver;
+  private final Callback<Integer> mTabCountObserver;
+  private final Callback<TabModel> mCurrentTabModelObserver;
+
+  private @Nullable LayoutStateProvider mLayoutStateProvider;
+  private @Nullable TabModelSelector mTabModelSelector;
+  private @Nullable BottomControlsCoordinator.BottomControlsVisibilityController
+      mVisibilityController;
+  private @Nullable Callback<Object> mOnModelTokenChange;
+
+  private @ColorInt int mBackgroundColor;
+  private @BrandedColorScheme int mBrandedColorScheme;
+  private @Nullable ColorStateList mIconTint;
+  private boolean mIsInHub;
+  private boolean mIsToolbarSwipe;
+  private boolean mIsOmniboxFocused;
+  private boolean mIsIncognito;
+  private int mTabCount = 1;
+  private boolean mLastCanGoBack;
+  private boolean mLastCanGoForward;
+  private boolean mHasNavStateSynced;
+  private boolean mDestroyed;
+
+  public QuantaniumBottomBar(
+      Activity activity,
+      ViewGroup container,
+      ThemeColorProvider themeColorProvider,
+      ActivityTabProvider activityTabProvider,
+      MonotonicObservableSupplier<TabModelSelector> tabModelSelectorSupplier,
+      ToolbarTabController toolbarTabController,
+      OneshotSupplier<AppMenuCoordinator> appMenuCoordinatorSupplier,
+      OneshotSupplier<LayoutStateProvider> layoutStateProviderSupplier,
+      NonNullObservableSupplier<Boolean> omniboxFocusStateSupplier,
+      Runnable openTabSwitcherHandler) {
+    mActivity = activity;
+    mContainer = container;
+    mThemeColorProvider = themeColorProvider;
+    mTabModelSelectorSupplier = tabModelSelectorSupplier;
+    mToolbarTabController = toolbarTabController;
+    mAppMenuCoordinatorSupplier = appMenuCoordinatorSupplier;
+    mLayoutStateProviderSupplier = layoutStateProviderSupplier;
+    mOmniboxFocusStateSupplier = omniboxFocusStateSupplier;
+    mOpenTabSwitcherHandler = openTabSwitcherHandler;
+
+    mBar = new LinearLayout(activity);
+    mBar.setTag(BAR_TAG);
+    mBar.setOrientation(LinearLayout.HORIZONTAL);
+    mBar.setGravity(Gravity.CENTER_VERTICAL);
+    mBar.setBaselineAligned(false);
+
+    mBackButton =
+        createIconButton(
+            activity,
+            R.drawable.btn_back,
+            activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_back));
+    mForwardButton =
+        createIconButton(
+            activity,
+            R.drawable.btn_forward,
+            activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_forward));
+    mHomeButton =
+        createIconButton(
+            activity,
+            R.drawable.ic_home_24dp,
+            activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_home));
+    mTabsButton = createIconButton(activity, 0, "");
+    mMenuButton =
+        createIconButton(
+            activity,
+            R.drawable.ic_more_vert_24dp,
+            activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_menu));
+
+    mTabSwitcherDrawable =
+        TabSwitcherDrawable.createTabSwitcherDrawable(
+            activity,
+            BrandedColorScheme.APP_DEFAULT,
+            TabSwitcherDrawable.TabSwitcherDrawableLocation.TAB_TOOLBAR);
+    mTabsButton.setImageDrawable(mTabSwitcherDrawable);
+
+    mBar.addView(mBackButton, stretchParams());
+    mBar.addView(mForwardButton, stretchParams());
+    mBar.addView(mHomeButton, stretchParams());
+    mBar.addView(mTabsButton, stretchParams());
+    mBar.addView(mMenuButton, stretchParams());
+
+    ViewGroup.LayoutParams slotLp =
+        new ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+    mContainer.addView(mBar, slotLp);
+
+    mBackButton.setOnClickListener(
+        v -> {
+          mToolbarTabController.back();
+          updateNavigationState(activityTabProvider.get());
+        });
+    mForwardButton.setOnClickListener(
+        v -> {
+          mToolbarTabController.forward();
+          updateNavigationState(activityTabProvider.get());
+        });
+    mHomeButton.setOnClickListener(v -> mToolbarTabController.openHomepage());
+    mTabsButton.setOnClickListener(v -> mOpenTabSwitcherHandler.run());
+    mMenuButton.setOnClickListener(v -> openAppMenu());
+
+    mBrandedColorScheme = themeColorProvider.getBrandedColorScheme();
+    mIsIncognito = mBrandedColorScheme == BrandedColorScheme.INCOGNITO;
+    @ColorInt int initialColor = themeColorProvider.getThemeColor();
+    mBackgroundColor =
+        initialColor != 0
+            ? initialColor
+            : ChromeColors.getDefaultThemeColor(activity, mIsIncognito);
+    mBar.setBackgroundColor(mBackgroundColor);
+
+    ColorStateList initialTint = themeColorProvider.getTint();
+    if (initialTint == null) {
+      initialTint = ChromeColors.getPrimaryIconTint(activity, mIsIncognito);
     }
-    ViewGroup content = activity.findViewById(android.R.id.content);
-    if (content == null || content.findViewWithTag(BAR_TAG) != null) {
-      return;
-    }
+    applyTint(initialTint, mBrandedColorScheme);
 
-    int toolbarHeight =
-        activity.getResources().getDimensionPixelSize(R.dimen.toolbar_height_no_shadow);
+    mThemeColorProvider.addThemeColorObserver(this);
+    mThemeColorProvider.addTintObserver(this);
 
-    ChromeImageButton back = iconButton(activity, R.drawable.btn_back,
-        activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_back));
-    ChromeImageButton forward = iconButton(activity, R.drawable.btn_forward,
-        activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_forward));
-    ChromeImageButton home = iconButton(activity, R.drawable.ic_home_24dp,
-        activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_home));
-    ChromeImageButton menu = iconButton(activity, R.drawable.ic_more_vert_24dp,
-        activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_menu));
-
-    TabSwitcherDrawable[] tabHolder =
-        {createTabDrawable(activity, core.isIncognitoSelected())};
-    ChromeImageButton tabs = new ChromeImageButton(activity);
-    tabs.setImageDrawable(tabHolder[0]);
-    tabs.setContentDescription("Tabs");
-
-    LinearLayout bar = new LinearLayout(activity);
-    bar.setTag(BAR_TAG);
-    bar.setOrientation(LinearLayout.HORIZONTAL);
-    bar.setGravity(Gravity.CENTER_VERTICAL);
-    bar.addView(back, stretch());
-    bar.addView(forward, stretch());
-    bar.addView(home, stretch());
-    bar.addView(tabs, stretch());
-    bar.addView(menu, stretch());
-
-    back.setOnClickListener(v -> core.navigation().back());
-    forward.setOnClickListener(v -> core.navigation().forward());
-    home.setOnClickListener(v -> core.navigation().home());
-    tabs.setOnClickListener(v -> core.tabs().showTabSwitcher());
-    menu.setOnClickListener(v -> core.showAppMenu());
-
-    // Drive the tab count and back/forward availability on every tabs
-    // notification; re-tint everything when the incognito state flips.
-    boolean[] incognitoState = {core.isIncognitoSelected()};
-    Runnable update =
-        () -> {
-          if (activity.isFinishing() || activity.isDestroyed() || !bar.isAttachedToWindow()) {
+    mTabCountObserver =
+        count -> {
+          if (mDestroyed || count == null) {
             return;
           }
-          boolean incognito = core.isIncognitoSelected();
-          if (incognito != incognitoState[0]) {
-            incognitoState[0] = incognito;
-            bar.setBackgroundColor(ChromeColors.getDefaultThemeColor(activity, incognito));
-            ColorStateList tint = ChromeColors.getPrimaryIconTint(activity, incognito);
-            back.setImageTintList(tint);
-            forward.setImageTintList(tint);
-            home.setImageTintList(tint);
-            menu.setImageTintList(tint);
-            tabHolder[0] = createTabDrawable(activity, incognito);
-            tabs.setImageDrawable(tabHolder[0]);
-          }
-          int total = core.tabs().list(false).size() + core.tabs().list(true).size();
-          tabHolder[0].updateForTabCount(Math.max(1, total), incognito);
-          back.setAlpha(core.navigation().canGoBack() ? 1f : DISABLED_ALPHA);
-          forward.setAlpha(core.navigation().canGoForward() ? 1f : DISABLED_ALPHA);
+          mTabCount = Math.max(0, count);
+          syncTabSwitcherDrawable();
         };
-
-    // The bar absorbs the system navigation-bar inset as bottom padding so
-    // its surface continues behind the system buttons. Dispatched insets can
-    // be all zeros because Chromium's own root view consumes them first, so
-    // cross-check the authoritative window-root insets.
-    ViewCompat.setOnApplyWindowInsetsListener(
-        bar,
-        (v, insets) -> {
-          int bottom = insets.getInsets(WindowInsetsCompat.Type.systemBars()).bottom;
-          WindowInsetsCompat root = ViewCompat.getRootWindowInsets(v);
-          if (root != null) {
-            bottom = Math.max(bottom, root.getInsets(WindowInsetsCompat.Type.systemBars()).bottom);
+    mCurrentTabModelObserver =
+        tabModel -> {
+          if (mDestroyed || tabModel == null) {
+            return;
           }
-          int height = toolbarHeight + bottom;
-          v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), bottom);
-          ViewGroup.LayoutParams lp = v.getLayoutParams();
-          if (lp != null && lp.height != height) {
-            lp.height = height;
-            v.setLayoutParams(lp);
-          }
-          return insets;
-        });
+          mIsIncognito = tabModel.isIncognitoBranded();
+          mTabCount = Math.max(0, tabModel.getCount());
+          syncTabSwitcherDrawable();
+        };
+    mTabModelSelectorSupplier.onAvailable(
+        mCallbackController.makeCancelable(this::attachTabModelSelector));
 
-    bar.addOnAttachStateChangeListener(
-        new View.OnAttachStateChangeListener() {
-          private Subscription mSubscription;
+    mCurrentTabObserver =
+        new CurrentTabObserver(
+            activityTabProvider.asObservable(),
+            new TabObserver() {
+              @Override
+              public void onUrlUpdated(Tab tab) {
+                updateNavigationState(tab);
+              }
+
+              @Override
+              public void onNavigationStateChanged() {
+                updateNavigationState(activityTabProvider.get());
+              }
+
+              @Override
+              public void onPageLoadStarted(Tab tab, GURL url) {
+                updateNavigationState(tab);
+              }
+
+              @Override
+              public void onPageLoadFinished(Tab tab, GURL url) {
+                updateNavigationState(tab);
+              }
+
+              @Override
+              public void onLoadStopped(Tab tab, boolean toDifferentDocument) {
+                updateNavigationState(tab);
+              }
+
+              @Override
+              public void onNavigationEntriesAppended(Tab tab) {
+                updateNavigationState(tab);
+              }
+
+              @Override
+              public void onNavigationEntriesDeleted(Tab tab) {
+                updateNavigationState(tab);
+              }
+
+              @Override
+              public void onContentChanged(Tab tab) {
+                updateNavigationState(tab);
+              }
+
+              @Override
+              public void onCrash(Tab tab) {
+                updateNavigationState(tab);
+              }
+            },
+            this::updateNavigationState);
+
+    mLayoutStateObserver =
+        new LayoutStateProvider.LayoutStateObserver() {
+          @Override
+          public void onStartedShowing(@LayoutType int layoutType) {
+            if (layoutType == LayoutType.HUB) {
+              mIsInHub = true;
+            } else if (layoutType == LayoutType.TOOLBAR_SWIPE) {
+              mIsToolbarSwipe = true;
+            } else if (layoutType == LayoutType.BROWSING) {
+              mIsInHub = false;
+              mIsToolbarSwipe = false;
+            }
+            updateVisibility();
+          }
 
           @Override
-          public void onViewAttachedToWindow(@NonNull View v) {
-            if (mSubscription != null) {
-              mSubscription.dispose();
+          public void onFinishedHiding(@LayoutType int layoutType) {
+            if (layoutType == LayoutType.HUB) {
+              mIsInHub = false;
+            } else if (layoutType == LayoutType.TOOLBAR_SWIPE) {
+              mIsToolbarSwipe = false;
             }
-            mSubscription = core.tabs().observe(update);
-            update.run();
-            ViewCompat.requestApplyInsets(v);
+            updateVisibility();
           }
+        };
+    mLayoutStateProviderSupplier.onAvailable(
+        mCallbackController.makeCancelable(this::attachLayoutStateProvider));
 
-          @Override
-          public void onViewDetachedFromWindow(@NonNull View v) {
-            if (mSubscription != null) {
-              mSubscription.dispose();
-              mSubscription = null;
-            }
-          }
-        });
+    mOmniboxFocusObserver =
+        focused -> {
+          mIsOmniboxFocused = Boolean.TRUE.equals(focused);
+          updateVisibility();
+        };
+    mIsOmniboxFocused = Boolean.TRUE.equals(mOmniboxFocusStateSupplier.get());
+    mOmniboxFocusStateSupplier.addSyncObserverAndPostIfNonNull(mOmniboxFocusObserver);
 
-    android.widget.FrameLayout.LayoutParams lp =
-        new android.widget.FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, toolbarHeight);
-    lp.gravity = Gravity.BOTTOM;
-    content.addView(bar, lp);
-    ViewCompat.requestApplyInsets(bar);
+    updateNavigationState(activityTabProvider.get());
+    syncTabSwitcherDrawable();
   }
 
-  /**
-   * Creates the real tab-switcher drawable the toolbar uses — the
-   * stacked-cards glyph with the count badge — tinted with Chromium's
-   * themed toolbar icon tint for the current branding.
-   */
-  private static TabSwitcherDrawable createTabDrawable(Activity activity, boolean incognito) {
-    int scheme = incognito ? BrandedColorScheme.INCOGNITO : BrandedColorScheme.APP_DEFAULT;
-    return TabSwitcherDrawable.createTabSwitcherDrawable(
-        activity, scheme, TabSwitcherDrawable.TabSwitcherDrawableLocation.TAB_TOOLBAR);
+  @Override
+  public void initializeWithNative(
+      BottomControlsCoordinator.BottomControlsVisibilityController visibilityController,
+      Callback<Object> onModelTokenChange) {
+    if (mDestroyed) {
+      return;
+    }
+    mVisibilityController = visibilityController;
+    mOnModelTokenChange = onModelTokenChange;
+    updateNavigationState(null);
+    syncTabSwitcherDrawable();
+    updateVisibility();
+    notifyModelTokenChanged();
   }
 
-  /** One toolbar-style icon button: native drawable, ripple, 48dp touch target. */
-  private static ChromeImageButton iconButton(
-      @NonNull Activity activity, int drawableRes, @NonNull String description) {
+  @Override
+  public void destroy() {
+    if (mDestroyed) {
+      return;
+    }
+    mDestroyed = true;
+    mCallbackController.destroy();
+    mThemeColorProvider.removeThemeColorObserver(this);
+    mThemeColorProvider.removeTintObserver(this);
+    mCurrentTabObserver.destroy();
+    if (mTabModelSelector != null) {
+      mTabModelSelector.getCurrentModelTabCountSupplier().removeObserver(mTabCountObserver);
+      mTabModelSelector.getCurrentTabModelSupplier().removeObserver(mCurrentTabModelObserver);
+      mTabModelSelector = null;
+    }
+    if (mLayoutStateProvider != null) {
+      mLayoutStateProvider.removeObserver(mLayoutStateObserver);
+      mLayoutStateProvider = null;
+    }
+    mOmniboxFocusStateSupplier.removeObserver(mOmniboxFocusObserver);
+    mContainer.removeView(mBar);
+  }
+
+  @Override
+  public @BottomControlsStacker.LayerScrollBehavior int getScrollBehavior() {
+    return BottomControlsStacker.LayerScrollBehavior.DEFAULT_SCROLL_OFF;
+  }
+
+  @Override
+  public @Nullable @ColorInt Integer getBackgroundColor() {
+    return mBackgroundColor;
+  }
+
+  @Override
+  public @BackPressResult int handleBackPress() {
+    return BackPressResult.FAILURE;
+  }
+
+  @Override
+  public NonNullObservableSupplier<Boolean> getHandleBackPressChangedSupplier() {
+    return ObservableSuppliers.alwaysFalse();
+  }
+
+  @Override
+  public void onThemeColorChanged(@ColorInt int color, boolean shouldAnimate) {
+    if (mDestroyed) {
+      return;
+    }
+    @ColorInt int resolved =
+        color != 0 ? color : ChromeColors.getDefaultThemeColor(mActivity, mIsIncognito);
+    if (resolved == mBackgroundColor) {
+      return;
+    }
+    mBackgroundColor = resolved;
+    mBar.setBackgroundColor(resolved);
+    notifyModelTokenChanged();
+  }
+
+  @Override
+  public void onTintChanged(
+      @Nullable ColorStateList tint,
+      @Nullable ColorStateList activityFocusTint,
+      @BrandedColorScheme int brandedColorScheme) {
+    if (mDestroyed) {
+      return;
+    }
+    boolean incognitoScheme = brandedColorScheme == BrandedColorScheme.INCOGNITO;
+    ColorStateList resolved =
+        tint != null ? tint : ChromeColors.getPrimaryIconTint(mActivity, incognitoScheme);
+    applyTint(resolved, brandedColorScheme);
+    notifyModelTokenChanged();
+  }
+
+  private void attachTabModelSelector(TabModelSelector selector) {
+    if (mDestroyed) {
+      return;
+    }
+    mTabModelSelector = selector;
+    selector.getCurrentModelTabCountSupplier().addSyncObserverAndPostIfNonNull(mTabCountObserver);
+    selector.getCurrentTabModelSupplier().addSyncObserverAndPostIfNonNull(mCurrentTabModelObserver);
+  }
+
+  private void attachLayoutStateProvider(LayoutStateProvider provider) {
+    if (mDestroyed) {
+      return;
+    }
+    mLayoutStateProvider = provider;
+    mIsInHub = provider.isLayoutVisible(LayoutType.HUB);
+    mIsToolbarSwipe = provider.isLayoutVisible(LayoutType.TOOLBAR_SWIPE);
+    provider.addObserver(mLayoutStateObserver);
+    updateVisibility();
+  }
+
+  private void updateVisibility() {
+    if (mDestroyed || mVisibilityController == null) {
+      return;
+    }
+    boolean visible = !mIsInHub && !mIsToolbarSwipe && !mIsOmniboxFocused;
+    mVisibilityController.setBottomControlsVisible(visible);
+  }
+
+  private void updateNavigationState(@Nullable Tab tab) {
+    if (mDestroyed) {
+      return;
+    }
+    Tab active = tab;
+    if (active == null && mTabModelSelector != null) {
+      active = mTabModelSelector.getCurrentTab();
+    }
+    boolean canBack = active != null && active.canGoBack();
+    boolean canForward = active != null && active.canGoForward();
+    if (mHasNavStateSynced && canBack == mLastCanGoBack && canForward == mLastCanGoForward) {
+      return;
+    }
+    mHasNavStateSynced = true;
+    mLastCanGoBack = canBack;
+    mLastCanGoForward = canForward;
+    mBackButton.setEnabled(canBack);
+    mForwardButton.setEnabled(canForward);
+    notifyModelTokenChanged();
+  }
+
+  private void applyTint(
+      ColorStateList tint, @BrandedColorScheme int brandedColorScheme) {
+    mIconTint = tint;
+    mBrandedColorScheme = brandedColorScheme;
+    int bgRes =
+        (brandedColorScheme == BrandedColorScheme.INCOGNITO
+                || brandedColorScheme == BrandedColorScheme.DARK_BRANDED_THEME)
+            ? R.drawable.default_icon_background_baseline
+            : R.drawable.default_icon_background;
+
+    for (ChromeImageButton button :
+        new ChromeImageButton[] {mBackButton, mForwardButton, mHomeButton, mMenuButton}) {
+      ImageViewCompat.setImageTintList(button, tint);
+      button.setBackgroundResource(bgRes);
+    }
+
+    mTabsButton.setBackgroundResource(bgRes);
+    mTabSwitcherDrawable.setTint(tint);
+    mTabSwitcherDrawable.setNotificationBackground(brandedColorScheme);
+  }
+
+  private void syncTabSwitcherDrawable() {
+    if (mDestroyed) {
+      return;
+    }
+    mTabSwitcherDrawable.updateForTabCount(mTabCount, mIsIncognito);
+    String desc =
+        mActivity
+            .getResources()
+            .getQuantityString(
+                R.plurals.accessibility_toolbar_btn_tabswitcher_toggle_default,
+                mTabCount,
+                mTabCount);
+    mTabsButton.setContentDescription(desc);
+    TooltipCompat.setTooltipText(mTabsButton, desc);
+    if (mIconTint != null) {
+      mTabSwitcherDrawable.setTint(mIconTint);
+    }
+    mTabSwitcherDrawable.setNotificationBackground(mBrandedColorScheme);
+    notifyModelTokenChanged();
+  }
+
+  private void openAppMenu() {
+    AppMenuCoordinator coordinator = mAppMenuCoordinatorSupplier.get();
+    if (coordinator != null) {
+      AppMenuHandler handler = coordinator.getAppMenuHandler();
+      if (handler != null && handler.showAppMenu(mMenuButton, false, true)) {
+        return;
+      }
+    }
+    Quantanium.core().showAppMenu();
+  }
+
+  private void notifyModelTokenChanged() {
+    if (!mDestroyed && mOnModelTokenChange != null) {
+      mOnModelTokenChange.onResult(new Object());
+    }
+  }
+
+  private static ChromeImageButton createIconButton(
+      Activity activity, int drawableRes, String description) {
     ChromeImageButton button = new ChromeImageButton(activity);
-    button.setImageResource(drawableRes);
-    button.setContentDescription(description);
+    if (drawableRes != 0) {
+      button.setImageResource(drawableRes);
+    }
+    if (!description.isEmpty()) {
+      button.setContentDescription(description);
+      TooltipCompat.setTooltipText(button, description);
+    }
     button.setScaleType(ImageView.ScaleType.CENTER);
-    TypedValue value = new TypedValue();
-    activity.getTheme().resolveAttribute(
-        android.R.attr.selectableItemBackgroundBorderless, value, true);
-    button.setBackgroundResource(value.resourceId);
-    int touch = (int) (48 * activity.getResources().getDisplayMetrics().density);
+    button.setBackgroundResource(R.drawable.default_icon_background);
+    int touch = activity.getResources().getDimensionPixelSize(R.dimen.toolbar_button_width);
     button.setMinimumWidth(touch);
     button.setMinimumHeight(touch);
     return button;
   }
 
-  /** Even distribution across the full bar width. */
-  private static LinearLayout.LayoutParams stretch() {
+  private static LinearLayout.LayoutParams stretchParams() {
     return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
   }
 }

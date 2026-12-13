@@ -60,6 +60,7 @@ jobs:
             .github/scripts/checkpoint-slot.sh .github/scripts/pack-checkpoint.sh
           python3 -m py_compile engine/refresh.py \
             engine/tools/check_patches.py engine/tools/check_java_imports.py \
+            engine/tools/export_java_stubs.py engine/tools/compile_check_java.py \
             engine/tools/ci_doctor.py \
             engine/tools/google_scan.py \
             engine/tools/license_audit.py
@@ -77,6 +78,66 @@ jobs:
           # and bad org.chromium bridge imports minutes after a push, instead of
           # hours into the staged build. See engine/tools/check_java_imports.py.
           python3 engine/tools/check_java_imports.py
+
+      - name: Locate latest Chromium Java stub artifact
+        id: stub_meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          PIN=$(tr -d '[:space:]' < engine/chromium.pin)
+          echo "pin=$PIN" >> "$GITHUB_OUTPUT"
+          ART_NAME="quantanium-java-stubs-${PIN}"
+          ART_ID=""
+          if ART_JSON=$(gh api "/repos/${REPO}/actions/artifacts?name=${ART_NAME}&per_page=10" 2>/dev/null); then
+            ART_ID=$(printf '%s' "$ART_JSON" | jq -r '[.artifacts[] | select(.expired | not)][0].id // ""')
+          fi
+          echo "artifact_name=$ART_NAME" >> "$GITHUB_OUTPUT"
+          echo "artifact_id=${ART_ID:-none}" >> "$GITHUB_OUTPUT"
+
+      - name: Restore cached Chromium Java stubs
+        id: stub_cache
+        if: steps.stub_meta.outputs.artifact_id != 'none'
+        uses: actions/cache@v4
+        with:
+          path: engine/.cache/java-stubs
+          key: quantanium-java-stubs-${{ steps.stub_meta.outputs.pin }}-${{ steps.stub_meta.outputs.artifact_id }}
+
+      - name: Fetch Chromium Java stubs artifact if cache missed
+        if: steps.stub_meta.outputs.artifact_id != 'none' && steps.stub_cache.outputs.cache-hit != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ART_ID: ${{ steps.stub_meta.outputs.artifact_id }}
+          PIN: ${{ steps.stub_meta.outputs.pin }}
+        run: |
+          set -euo pipefail
+          mkdir -p engine/.cache/java-stubs
+          curl -fsSL --retry 3 --retry-delay 5 \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/${REPO}/actions/artifacts/${ART_ID}/zip" \
+            -o engine/.cache/java-stubs/artifact.zip
+          unzip -q -o engine/.cache/java-stubs/artifact.zip -d engine/.cache/java-stubs
+          rm -f engine/.cache/java-stubs/artifact.zip
+          ls -lh "engine/.cache/java-stubs/quantanium-java-stubs-${PIN}.tar.zst"
+
+      - name: Compile-check Quantanium Java against cached Chromium stubs
+        shell: bash
+        run: |
+          set -euo pipefail
+          PIN="${{ steps.stub_meta.outputs.pin }}"
+          STUBS="engine/.cache/java-stubs/quantanium-java-stubs-${PIN}.tar.zst"
+          if [ -f "$STUBS" ]; then
+            if ! command -v zstd >/dev/null 2>&1; then
+              sudo apt-get update -qq && sudo apt-get install -y -qq zstd
+            fi
+            python3 engine/tools/compile_check_java.py --stubs "$STUBS" --require-stubs
+          else
+            python3 engine/tools/compile_check_java.py
+          fi
 
       - name: Verify all Quantanium patches against pinned Chromium tag
         shell: bash

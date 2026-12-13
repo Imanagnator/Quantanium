@@ -1,0 +1,131 @@
+From 06d086271f75e9c8dbf404b7b4de7a3019cd11db Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Sun, 13 Dec 2026 02:39:36 +0000
+Subject: [PATCH] Attach Quantanium native bottom bar to
+ BottomControlsCoordinator
+
+---
+ .../browser/toolbar/ToolbarManager.java       | 72 +++++++++++++++++--
+ 1 file changed, 68 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+index 67e362b..cc9ccd8 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/toolbar/ToolbarManager.java
+@@ -39,6 +39,9 @@ import androidx.annotation.VisibleForTesting;
+ import androidx.appcompat.app.AppCompatActivity;
+ import androidx.coordinatorlayout.widget.CoordinatorLayout;
+ 
++import com.quantanium.browser.bridge.Quantanium;
++import com.quantanium.browser.bridge.QuantaniumBottomBar;
++
+ import org.chromium.base.Callback;
+ import org.chromium.base.CallbackController;
+ import org.chromium.base.CallbackUtils;
+@@ -557,6 +560,7 @@ public class ToolbarManager
+     private final SettableNonNullObservableSupplier<Float>
+             mNtpSearchBoxTransitionPercentageSupplier = ObservableSuppliers.createNonNull(0f);
+     private @Nullable HubExitNavigationHelper mHubExitNavigationHelper;
++    private @Nullable Runnable mQuantaniumOpenTabSwitcherHandler;
+ 
+     private static class TabObscuringCallback implements Callback<Boolean> {
+         private final TabObscuringHandler mTabObscuringHandler;
+@@ -2572,10 +2576,13 @@ public class ToolbarManager
+         // Use the state from activity creation; the activity recreates if it changes later.
+         if (mBottomBarHostManager != null) {
+             enableBottomBar();
+-        } else if (BottomBarConfigUtils.isEligibleForEducationDialog(mActivity)) {
+-            mBottomBarEducationDialogCoordinator =
+-                    new BottomBarEducationDialogCoordinator(
+-                            mActivity, mModalDialogManagerSupplier.get(), mActivityTabProvider);
++        } else {
++            enableQuantaniumBottomBar();
++            if (BottomBarConfigUtils.isEligibleForEducationDialog(mActivity)) {
++                mBottomBarEducationDialogCoordinator =
++                        new BottomBarEducationDialogCoordinator(
++                                mActivity, mModalDialogManagerSupplier.get(), mActivityTabProvider);
++            }
+         }
+     }
+ 
+@@ -2655,6 +2662,61 @@ public class ToolbarManager
+         }
+     }
+ 
++    private void enableQuantaniumBottomBar() {
++        View bottomAppBarContainer =
++                ((ViewStub) mActivity.findViewById(R.id.bottom_app_bar_container_stub)).inflate();
++        assert mLayoutManager != null;
++        var bottomBarDelegateSupplier =
++                new OneshotSupplierImpl<BottomControlsContentDelegate>();
++        ViewGroup slot = bottomAppBarContainer.findViewById(R.id.bottom_container_slot);
++        QuantaniumBottomBar bottomBar =
++                new QuantaniumBottomBar(
++                        mActivity,
++                        slot,
++                        mBottomUiThemeColorProvider,
++                        mActivityTabProvider,
++                        assumeNonNull(mTabModelSelectorSupplier),
++                        mToolbarTabController,
++                        mAppMenuCoordinatorSupplier,
++                        assumeNonNull(mLayoutStateProviderSupplier),
++                        mOmniboxFocusStateSupplier,
++                        () -> {
++                            if (mQuantaniumOpenTabSwitcherHandler != null) {
++                                mQuantaniumOpenTabSwitcherHandler.run();
++                            } else {
++                                Quantanium.core().tabs().showTabSwitcher();
++                            }
++                        });
++        bottomBarDelegateSupplier.set(bottomBar);
++        int barHeight =
++                mActivity.getResources().getDimensionPixelSize(R.dimen.toolbar_height_no_shadow);
++        var bottomAppBarCoordinator =
++                new BottomControlsCoordinator(
++                        mWindowAndroid,
++                        mLayoutManager,
++                        mCompositorViewHolder.getResourceManager(),
++                        mBottomControlsStacker,
++                        mControlsVisibilityDelegate,
++                        mFullscreenManager,
++                        mEdgeToEdgeControllerSupplier,
++                        mActivityTabProvider.asObservable(),
++                        (ScrollingBottomViewResourceFrameLayout) bottomAppBarContainer,
++                        LayerType.BOTTOM_APP_BAR,
++                        barHeight,
++                        bottomBarDelegateSupplier,
++                        mTabObscuringHandler,
++                        mLayoutManager.getOverlayPanelManager().getPanelStateSupplier(),
++                        mBottomBarConstraintsSupplier,
++                        /* readAloudRestoringSupplier= */ () -> {
++                            final var readAloud = mReadAloudControllerSupplier.get();
++                            return readAloud != null && readAloud.isRestoringPlayer();
++                        });
++        if (mInitializedWithNative) {
++            bottomAppBarCoordinator.initializeWithNative();
++        }
++        mBottomAppBarCoordinatorSupplier.set(bottomAppBarCoordinator);
++    }
++
+     private void enableBottomBar() {
+         View bottomAppBarContainer =
+                 ((ViewStub) mActivity.findViewById(R.id.bottom_app_bar_container_stub)).inflate();
+@@ -2792,6 +2854,7 @@ public class ToolbarManager
+         Profile profile = tabModelSelector.getModel(false).getProfile();
+         assert profile != null;
+ 
++        mQuantaniumOpenTabSwitcherHandler = openGridTabSwitcherHandler;
+         mOverrideUrlLoadingDelegate.setOpenGridTabSwitcherCallback(openGridTabSwitcherHandler);
+ 
+         ViewStub extensionsToolbarStub =
+@@ -3148,6 +3211,7 @@ public class ToolbarManager
+             bottomAppBarCoordinator.destroy();
+             mBottomAppBarCoordinatorSupplier = null;
+         }
++        mQuantaniumOpenTabSwitcherHandler = null;
+ 
+         if (mLocationBar != null) {
+             mLocationBar.destroy();
+-- 
+2.39.5
+

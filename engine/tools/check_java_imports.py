@@ -138,10 +138,14 @@ def chromium_candidate_roots(pkg: str, cls_file: str):
                 f"chrome/browser/ui/android/{mod}/java/src/{pkg.replace('.', '/')}/{cls_file}"
             )
         # Split-out browser modules: chrome/browser/<mod>/android/java/src/...
+        # and non-android subfolder modules like chrome/browser/tab/java/src/...
         for depth in range(1, min(4, len(rest)) + 1):
             mod = "/".join(rest[:depth])
             cands.append(
                 f"chrome/browser/{mod}/android/java/src/{pkg.replace('.', '/')}/{cls_file}"
+            )
+            cands.append(
+                f"chrome/browser/{mod}/java/src/{pkg.replace('.', '/')}/{cls_file}"
             )
     seen, out = set(), []
     for c in cands:

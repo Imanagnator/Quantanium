@@ -7,7 +7,7 @@ they fix, or they drift out of sync and become a second thing to maintain.
 
 | # | Bot (workflow) | Trigger | What it does |
 | --- | --- | --- | --- |
-| 1 | **Preflight** (`engine-verify.yml`) | every push / PR | ~3-minute gate: workflow YAML + script syntax, license audit, **Java import gate** (catches missing AndroidX GN deps), all 19 engine patches re-applied against the pinned tag. Blocks broken code before any long build. |
+| 1 | **Preflight** (`engine-verify.yml`) | every push / PR | ~3-minute gate: workflow YAML + script syntax, license audit, **Java import gate** (catches missing AndroidX GN deps), cached Chromium **`javac` compile gate** (`compile_check_java.py`), and all 21 engine patches re-applied against the pinned tag. Blocks broken code before any long build. |
 | 2 | **Dispatcher** (inside `engine-verify.yml`, final step) | version bump on `main` | If `version.properties` changed and all gates passed, dispatches the engine build automatically. **The release path is: bump version → commit → push. Nothing else.** |
 | 3 | **Builder** (`chromium-build.yml`) | dispatcher above, `v*` tags, manual | 24-stage checkpointed build. Every stage saves a `quantanium-ckpt-*` artifact, so interruptions cost at most one stage. Publishes a GitHub Release on success. |
 | 4 | **Auto-Resume** (`chromium-auto-resume.yml`) | failed build / every 6 h | Resumes interrupted builds from the newest valid checkpoint (cap: 6 bot resumes per commit). Refuses to loop on deterministic compile errors. |
@@ -29,16 +29,19 @@ they fix, or they drift out of sync and become a second thing to maintain.
    forever after.
 4. Preflight gate rules grow the same way: e.g. the turbine missing-dep
    class is now impossible to reintroduce because
-   `engine/tools/check_java_imports.py` fails the *push* in minutes.
+   `engine/tools/check_java_imports.py` fails the *push* in minutes, and
+   `engine/tools/export_java_stubs.py` + `engine/tools/compile_check_java.py`
+   catch broken Chromium Java overrides or method signatures in seconds.
 
 ## Why upgrades stopped being a nightmare
 
 Earlier, every compile mistake was discovered ~40+ minutes into a staged
 build, one error per run, and fixes could sit unbuilt because builds did
-not start themselves. Now the three failure classes that consumed the
+not start themselves. Now the failure classes that consumed the
 v1.0.x → v1.1.x cycles are gated *before* ninja runs:
 
 - missing AndroidX/GN deps → Java import gate (minutes),
+- broken Chromium/Bridge Java signatures → cached `javac` compile gate (seconds),
 - broken workflow/build scripts → YAML + syntax gate (minutes),
 - patch drift against the engine pin → patch gate (minutes),
 - forgotten builds → dispatcher starts them on version bumps.

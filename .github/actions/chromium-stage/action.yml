@@ -374,6 +374,8 @@ runs:
       run: |
         set -euo pipefail
         CKPT_ROOT="${{ github.workspace }}/engine/chromium"
+        PIN=$(tr -d '[:space:]' < "${{ github.workspace }}/engine/chromium.pin")
+        echo "chromium_pin=$PIN" >> "$GITHUB_OUTPUT"
         if [ -f "$CKPT_ROOT/release/finished.mark" ]; then
           echo "finished=true" >> "$GITHUB_OUTPUT"
           echo "fatal=false" >> "$GITHUB_OUTPUT"
@@ -510,6 +512,17 @@ runs:
         path: ${{ github.workspace }}/engine/chromium/release/
         retention-days: 90
         if-no-files-found: error
+
+    - name: Upload Chromium Java stub jars for CI preflight
+      if: steps.state.outputs.finished == 'true'
+      continue-on-error: true
+      uses: actions/upload-artifact@v4
+      with:
+        name: quantanium-java-stubs-${{ steps.state.outputs.chromium_pin }}
+        path: ${{ github.workspace }}/engine/chromium/sdk/quantanium-java-stubs-${{ steps.state.outputs.chromium_pin }}.tar.zst
+        retention-days: 90
+        compression-level: 0
+        if-no-files-found: warn
 
     - name: Print stage diagnostics
       if: always()

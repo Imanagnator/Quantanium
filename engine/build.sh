@@ -511,5 +511,12 @@ CHROMIUM_PIN=${CHROMIUM_PIN}
 APP_PACKAGE=$([ "$ENGINE_BUILD_MODE" = "debug" ] && echo "com.quantanium.browser.debug" || echo "com.quantanium.browser")
 ARTIFACT_NAME=${OUT_NAME}
 EOF
+mkdir -p "$CHROMIUM_ROOT/sdk"
+STUBS_OUT="$CHROMIUM_ROOT/sdk/quantanium-java-stubs-${CHROMIUM_PIN}.tar.zst"
+python3 "$SCRIPT_DIR/tools/export_java_stubs.py" \
+    --out-dir "$SRC_DIR/out/Default" \
+    --pin "$CHROMIUM_PIN" \
+    --output "$STUBS_OUT" || \
+    echo "[quantanium] WARN: Java stub export failed (non-fatal)" >&2
 date -u +%Y-%m-%dT%H:%M:%SZ > "$RELEASE_DIR/finished.mark"
 echo "[quantanium] release packaged at $OUT_PATH"
