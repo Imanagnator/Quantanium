@@ -115,6 +115,44 @@ compute_apk_version_code() {
 
 QUANTANIUM_APK_VERSION_CODE=$(compute_apk_version_code)
 
+# Stamp the Quantanium build tag into the Settings > About attribution string.
+# The APK manifest versionName MUST stay the exact upstream engine version:
+# on Android version_info::GetVersion() parses it with base::Version, and the
+# User-Agent product token ("Chrome/<versionName>"), the reduced-UA major
+# version and the UA-CH brand versions all derive from it. b12/b13 shipped
+# versionName "1.1.5 (b13)", which base::Version rejects - every launch then
+# CHECK-aborted inside initializeFeatureList before any UI existed (see
+# patch 0023). The per-build tag therefore lives ONLY in this Java-side
+# attribution row (patch 0015 adds it). The substitution is idempotent across
+# resumed builds and never touches version plumbing.
+stamp_quantanium_build_tag() {
+    local grd="$SRC_DIR/chrome/browser/ui/android/strings/android_chrome_strings.grd"
+    if [ ! -f "$grd" ]; then
+        echo "[quantanium] WARNING: about strings missing, build tag not stamped: $grd" >&2
+        return 0
+    fi
+    QUANTANIUM_BUILD_TAG="$QUANTANIUM_VERSION (b$QUANTANIUM_BUILD_CODE)" \
+    python3 - "$grd" <<'PYEOF'
+import os, re, sys
+
+grd = sys.argv[1]
+tag = os.environ["QUANTANIUM_BUILD_TAG"]
+text = open(grd, encoding="utf-8").read()
+new_line = ("        Created by Tamal Mitra \u2022 Quantanium " + tag
+            + " \u2022 Licensed under GNU GPL-3.0-only (Section 7 attribution preserved)")
+pattern = re.compile(
+    r'(<message name="IDS_QUANTANIUM_ABOUT_SUMMARY"[^>]*>)\n(.*?)\n( *</message>)',
+    re.S,
+)
+new_text, n = pattern.subn(
+    lambda m: m.group(1) + "\n" + new_line + "\n" + m.group(3), text)
+if n != 1:
+    sys.exit(f"FATAL: IDS_QUANTANIUM_ABOUT_SUMMARY matched {n} times in {grd}")
+open(grd, "w", encoding="utf-8").write(new_text)
+print(f"[quantanium] stamped build tag {tag!r} into the About attribution string")
+PYEOF
+}
+
 write_gn_args() {
     local out_args="$SRC_DIR/out/Default/args.gn"
     local tmp_args="$CHROMIUM_ROOT/.tmp/args.gn.new"
@@ -133,14 +171,14 @@ write_gn_args() {
         echo "# Generated per-build metadata (Quantanium v${QUANTANIUM_VERSION} b${QUANTANIUM_BUILD_CODE})"
         echo "android_channel = \"$([ "$ENGINE_BUILD_MODE" = "debug" ] && echo dev || echo stable)\""
         echo "quantanium_version_code = \"${QUANTANIUM_APK_VERSION_CODE}\""
-        # Quantanium releases carry their own version number (version.properties
-        # in this repository); the APK manifest shows it with the Quantanium
-        # build code appended ("1.1.5 (b13)"), so Settings > About identifies
-        # the exact installed build unambiguously — b11 and b12 both displayed
-        # plain "1.1.5", which made the "is the fix even installed?" question
-        # unanswerable on-device. Consumed by patch 0018 in
-        # chrome_public_apk_tmpl.gni; metadata.json mirrors the same string.
-        echo "quantanium_version_name = \"${QUANTANIUM_VERSION} (b${QUANTANIUM_BUILD_CODE})\""
+        # NOTE: quantanium_version_name (patch 0018) is intentionally NOT set.
+        # On Android the manifest versionName is the version source for
+        # version_info::GetVersion(), the UA product token and UA-CH brand
+        # versions, so it must remain the exact upstream engine version;
+        # the b12/b13 "1.1.5 (bNN)" value made base::Version invalid and
+        # CHECK-aborted every launch. The per-build tag is stamped into the
+        # Settings > About attribution string instead
+        # (stamp_quantanium_build_tag above).
     } >> "$tmp_args"
 
     if [ ! -f "$out_args" ] || ! cmp -s "$tmp_args" "$out_args"; then
@@ -224,6 +262,7 @@ EOF
     )
 
     write_gn_args || true
+    stamp_quantanium_build_tag
     (cd "$SRC_DIR" && gn gen out/Default)
 
     # Drop massive upstream .git history once patches and pristine snapshots are saved
@@ -246,6 +285,7 @@ else
         python3 "$SCRIPT_DIR/refresh.py" ensure \
             --src "$SRC_DIR" "$SCRIPT_DIR/patches"
     fi
+    stamp_quantanium_build_tag
     if write_gn_args || [ ! -f "$SRC_DIR/out/Default/build.ninja" ]; then
         (cd "$SRC_DIR" && gn gen out/Default)
     fi
@@ -530,14 +570,31 @@ if os.path.isfile(cert_txt):
     if m:
         cert = m.group(1).lower()
 
+# The manifest versionName is read back from the packaged artifact itself
+# (aapt2 dump badging of the signed APK), so metadata.json can never drift
+# from what Android actually reads. It must stay the upstream engine version:
+# on Android version_info::GetVersion() parses it, and the UA product token
+# and UA-CH brand versions derive from it (b12/b13 shipped a Quantanium
+# versionName there and CHECK-aborted every launch; see patch 0023).
+version_name = ""
+badging_txt = os.path.join(diag_dir, "badging.txt") if diag_dir else ""
+if os.path.isfile(badging_txt):
+    m = re.search(r"versionName='([^']*)'",
+                  open(badging_txt, encoding="utf-8", errors="replace").read())
+    if m:
+        version_name = m.group(1)
+if not version_name:
+    version_name = chromium_pin
+    print("[quantanium] WARNING: badging.txt missing or versionless; "
+          f"falling back to chromium pin {chromium_pin}", file=sys.stderr)
+
 from datetime import datetime, timezone
 meta = {
     "schema": "quantanium-release-metadata/1",
     "package": "com.quantanium.browser.debug" if mode == "debug" else "com.quantanium.browser",
-    # Must byte-match the manifest versionName (the quantanium_version_name GN
-    # arg written above): "1.1.5 (b13)" style, so the release page and the
-    # device's About screen identify the same build.
-    "version_name": f"{version} (b{build_code})",
+    # Byte-matches the manifest versionName by construction: parsed from the
+    # aapt2 badging dump of the signed APK above.
+    "version_name": version_name,
     "version_code": int(version_code or 0),
     "mode": mode,
     "arch": arch,

@@ -1,0 +1,54 @@
+From 87229d5ec2c32af6af75162c11cca5f5994a45de Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Sun, 13 Dec 2026 18:42:16 +0000
+Subject: [PATCH] Never abort startup over an unparsable product version
+
+Quantanium ships its own release numbers, and on Android the engine derives
+version_info::GetVersion() from the APK manifest versionName. When that string
+is not a valid base::Version, SetUpFieldTrials() skips the only initialization
+of permanent_consistency_country_initialized_ and then CHECK()s the same flag
+unconditionally - aborting every launch inside
+SplitChromeApplication.attachBaseContext before any UI exists. Builds b12 and
+b13 shipped exactly this state (versionName "1.1.5 (b13)") and were
+unlaunchable; the tombstone resolves to the CHECK at
+variations_field_trial_creator.cc:561.
+
+The versionName is reverted to the upstream engine version in engine/build.sh
+(it must stay an upstream-shaped version string because the User-Agent product
+token, the reduced-UA major version and the UA-CH brand versions all derive
+from it). This patch is the safety net: an unparsable embedded version now
+falls back to an empty permanent consistency country and skips seed trials
+(upstream behavior for a null client_filterable_state) instead of killing the
+browser. Startup can no longer be hard-bricked by version metadata, whatever
+future release automation does.
+---
+ .../service/variations_field_trial_creator.cc       | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/components/variations/service/variations_field_trial_creator.cc b/components/variations/service/variations_field_trial_creator.cc
+index fff84179f9b6e3268f9dfbd95f7fbe6ece5dc86a..b9ceeaefb50e007ece2d045bae8a725025397302 100644
+--- a/components/variations/service/variations_field_trial_creator.cc
++++ b/components/variations/service/variations_field_trial_creator.cc
+@@ -353,6 +353,19 @@ bool VariationsFieldTrialCreator::SetUpFieldTrials(
+   if (current_version.IsValid()) {
+     client_filterable_state =
+         GetClientFilterableStateForVersion(current_version);
++  } else {
++    // Quantanium: on Android the embedded version comes from the APK
++    // manifest versionName (version_info::GetVersionNumber() returns
++    // apk_info::package_version_name()). If that string is not a valid
++    // base::Version, GetClientFilterableStateForVersion() above is skipped,
++    // permanent_consistency_country_initialized_ stays false, and the
++    // unconditional GetPermanentConsistencyCountry() below CHECK-aborts
++    // every single launch before any UI exists (b12/b13 shipped a
++    // "1.1.5 (b13)" versionName and crashed exactly here). Initialize the
++    // country to empty instead: seed trials are already skipped because
++    // client_filterable_state stays null, and the browser keeps starting.
++    permanent_consistency_country_.clear();
++    permanent_consistency_country_initialized_ = true;
+   }
+ 
+   CreateTrialsResult create_trials_result = {.applied_seed = false};
+-- 
+2.47.3
+

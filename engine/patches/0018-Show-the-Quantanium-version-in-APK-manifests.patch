@@ -1,47 +1,58 @@
-From b5c3813546ad034c6e13523b2181bc06d29803fc Mon Sep 17 00:00:00 2001
+From 6ca51f43ecebb370bb756bdb2d40d23bd3c299b2 Mon Sep 17 00:00:00 2001
 From: Tamal Mitra <t.9883693046@gmail.com>
-Date: Sat, 12 Dec 2026 04:07:25 +0000
-Subject: [PATCH] Show the Quantanium version in APK manifests
+Date: Sun, 13 Dec 2026 18:44:16 +0000
+Subject: [PATCH] Keep the quantanium_version_name GN arg documented as unused
 
-Quantanium releases its own version numbers (version.properties in the
-Quantanium repository, currently applied as vMAJOR.MINOR.PATCH build tags),
-so the APK manifest should surface the Quantanium version rather than the
-Chromium engine version.
+On Android the APK manifest versionName is not just display metadata: it is
+the version SOURCE for the engine. version_info::GetVersionNumber() returns
+apk_info::package_version_name(), version_info::GetVersion() parses that with
+base::Version, the User-Agent product token is "Chrome/<versionName>", and
+the UA-CH brand versions derive from GetMajorVersionNumber() over the same
+parsed value.
 
-This adds a quantanium_version_name GN argument (default empty, declared in
-chrome_public_apk_tmpl.gni next to the existing quantanium_version_code arg
-from patch 0016) and makes the shared chrome_public_apk_or_module_tmpl
-prefer it for android:versionName whenever it is set. engine/build.sh writes
-the argument from version.properties, so Settings > About shows the
-Quantanium release version while versionCode keeps using the monotonic
-Quantanium build scheme (safe for upgrade installs). The Chromium engine
-version remains visible on chrome://version and in the user agent, which is
-engine metadata, not the browser's release version.
+Engine builds b12/b13 shipped versionName "1.1.5 (b13)": base::Version
+rejected it, variations SetUpFieldTrials() skipped the only initialization of
+permanent_consistency_country_initialized_ and then CHECK()ed the same flag,
+aborting every launch inside SplitChromeApplication.attachBaseContext before
+any UI existed. The versionName requirement is reverted in engine/build.sh
+and the failure mode is made non-fatal in engine patch 0023.
+
+This patch keeps the quantanium_version_name GN override mechanism it
+originally introduced, but documents it as intentionally unused: the
+manifest versionName must remain the exact upstream engine version, and the
+per-build identity now lives in the Settings > About attribution string
+(engine patch 0015 + build.sh stamp_quantanium_build_tag). The declared arg
+defaults to empty, so behavior is identical to upstream.
 ---
- chrome/android/chrome_public_apk_tmpl.gni | 11 +++++++++++
- 1 file changed, 11 insertions(+)
+ chrome/android/chrome_public_apk_tmpl.gni | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
 
 diff --git a/chrome/android/chrome_public_apk_tmpl.gni b/chrome/android/chrome_public_apk_tmpl.gni
-index be06b03bb25b11081b40aef67139a2862cb473be..14e4ca57089c29deae55bc2e1822c36d95de5491 100644
+index be06b03bb25b11081b40aef67139a2862cb473be..d891c5655a1038cb7aed6320f0c86817b3eb9558 100644
 --- a/chrome/android/chrome_public_apk_tmpl.gni
 +++ b/chrome/android/chrome_public_apk_tmpl.gni
-@@ -35,6 +35,15 @@ declare_args() {
+@@ -35,6 +35,20 @@ declare_args() {
    quantanium_version_code = ""
  }
  
 +declare_args() {
-+  # Quantanium releases version themselves (see version.properties in the
-+  # Quantanium repository; engine/build.sh writes this GN arg from it). When
-+  # non-empty, Android APK manifests use it as android:versionName instead of
-+  # the Chromium engine version, so the user-facing version is Quantanium's
-+  # own. The engine version stays visible on chrome://version only.
++  # Intentionally UNUSED: overriding android:versionName with a Quantanium
++  # release string (e.g. "1.1.5 (b13)") makes version_info::GetVersion()
++  # unparsable on Android, because version_info::GetVersionNumber() returns
++  # the manifest versionName there and base::Version rejects that format -
++  # variations SetUpFieldTrials() then CHECK-aborts every launch (b12/b13;
++  # see engine patch 0023). The UA product token and UA-CH brand versions
++  # also derive from versionName, so it must stay the upstream engine
++  # version. The per-build tag lives in the Settings > About attribution
++  # string (engine/build.sh stamp_quantanium_build_tag). Keep this arg for
++  # documentation only; do not set it from engine/build.sh.
 +  quantanium_version_name = ""
 +}
 +
  chrome_public_test_manifest_package = "org.chromium.chrome.tests"
  
  # Representative locales packaged in test APKs (covering RTL, CJK, Indic,
-@@ -240,6 +249,8 @@ template("chrome_common_apk_or_module_tmpl") {
+@@ -240,6 +254,8 @@ template("chrome_common_apk_or_module_tmpl") {
      }
      if (defined(invoker.version_name)) {
        version_name = invoker.version_name
