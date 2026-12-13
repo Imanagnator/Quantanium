@@ -8,6 +8,14 @@ is_debug = false
 is_java_debug = true
 dcheck_always_on = false
 chrome_pgo_phase = 0
-symbol_level = 0
+# Keep symbol_level at the base args' value (1): this overlay is appended
+# after engine/args.gn, so a symbol_level = 0 line here OVERRIDES the base
+# setting and strips the unstripped libchrome.so archive that build.sh ships
+# in every release (libchrome-*.so.zst). Run 08d27ec shipped this overlay
+# with symbol_level = 0, silently making every DEBUG build's tombstone
+# unsymbolizable — including the libc++ hardening vector[] crash on
+# com.quantanium.browser.debug that is still open. blink/v8 stay at 0 to
+# bound archive size; only libchrome needs symbols.
+symbol_level = 1
 blink_symbol_level = 0
 v8_symbol_level = 0
