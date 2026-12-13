@@ -8,7 +8,7 @@ they fix, or they drift out of sync and become a second thing to maintain.
 | # | Bot (workflow) | Trigger | What it does |
 | --- | --- | --- | --- |
 | 1 | **Preflight** (`engine-verify.yml`) | every push / PR | ~3-minute gate: workflow YAML + script syntax, license audit, **Java import gate** (catches missing AndroidX GN deps), cached Chromium **`javac` compile gate** (`compile_check_java.py`), and all 21 engine patches re-applied against the pinned tag. Blocks broken code before any long build. |
-| 2 | **Dispatcher** (inside `engine-verify.yml`, final step) | version bump on `main` | If `version.properties` changed and all gates passed, dispatches the engine build automatically. **The release path is: bump version → commit → push. Nothing else.** |
+| 2 | **Dispatcher** (inside `engine-verify.yml`, final step) | newest release behind `version.properties` | Compares HEAD's `VERSION_CODE` against the build code (`-bNN-`) of the newest published release (scanned from the releases list — never `/releases/latest`, because Quantanium debug releases are prereleases and that endpoint excludes them). If the release is behind and all gates passed, the engine build dispatches automatically. **The release path is: bump version → commit → push. Nothing else.** The comparison — not a push-range diff — is what makes it cancel-proof: if the bumping push's verify run is superseded and cancelled, the next verify run still sees the release behind and self-heals. (The original push-diff design silently dropped the v1.1.5 b12 build this way.) |
 | 3 | **Builder** (`chromium-build.yml`) | dispatcher above, `v*` tags, manual | 24-stage checkpointed build. Every stage saves a `quantanium-ckpt-*` artifact, so interruptions cost at most one stage. Publishes a GitHub Release on success. |
 | 4 | **Auto-Resume** (`chromium-auto-resume.yml`) | failed build / every 6 h | Resumes interrupted builds from the newest valid checkpoint (cap: 6 bot resumes per commit). Refuses to loop on deterministic compile errors. |
 | 5 | **Autopsy / CI Doctor** (`autopsy` job in `chromium-build.yml`) | any failed stage | Downloads failed job logs, matches them against the failure-pattern knowledge base (`engine/ci/failure_patterns.json`) and writes root cause + fix into the run summary and an `autopsy-report` artifact. |
@@ -44,7 +44,7 @@ v1.0.x → v1.1.x cycles are gated *before* ninja runs:
 - broken Chromium/Bridge Java signatures → cached `javac` compile gate (seconds),
 - broken workflow/build scripts → YAML + syntax gate (minutes),
 - patch drift against the engine pin → patch gate (minutes),
-- forgotten builds → dispatcher starts them on version bumps.
+- forgotten builds → dispatcher starts them whenever the newest release is behind `version.properties` (also heals bumps whose verify run was cancelled).
 
 Everything else that still fails mid-build is diagnosed by the Autopsy
 job instead of sitting as an unexplained red X.

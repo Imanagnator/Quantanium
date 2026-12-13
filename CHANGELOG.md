@@ -3,6 +3,20 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.1.5] - 2026-12-13 (pipeline fix — the release dispatcher silently dropped the b12 build)
+
+### Diagnosed (from run logs, not from memory)
+
+- **The v1.1.5 b12 build never started.** After the b12 push (`da2968d`, which bumped `VERSION_CODE` 11→12), its verify run `49106193716` was cancelled by the superseding publish-gate push (`70e46d4`) seconds later — before the dispatcher step ever ran. The next verify run `49106252674` then executed the dispatcher, whose decision was a push-range diff (`$BEFORE..HEAD`): `BEFORE` was `da2968d`, and `70e46d4` itself did not touch `version.properties`, so the diff was empty and the step logged `version.properties unchanged since da2968d…; no build dispatch.` (verbatim, 11:55:38Z). The workflow header comment claiming "the dispatcher lives in the newest run, so no build dispatch is ever lost" was therefore false: a cancelled bumping push is invisible to the next run's push-range diff, and the release path stalled with no run, no release, no red X — the worst failure shape a pipeline can have.
+- **The obvious replacement had a second trap**: the first candidate fix used GitHub's `/releases/latest` as the comparison target — but every Quantanium debug build is deliberately published as a **prerelease**, and `/releases/latest` excludes prereleases, so it returns 404 for this repository (`HTTP 404`, verified) and would have made the dispatcher fire on **every** push instead of none. Caught in local simulation against the real release list before it could ship.
+
+### Fixed
+- **The dispatcher is now release-state-driven and self-healing** (`.github/workflows/engine-verify.yml`): it parses `VERSION_CODE` from `version.properties`, scans the newest releases for the latest tag carrying a `-bNN-` build code (one tag per line via the releases list — prereleases and all), and dispatches the engine build whenever HEAD's version code is **greater than** the newest release's. This is cancel-proof (any later verify run sees the release behind and dispatches, no matter which runs were cancelled) and idempotent (after the release catches up, it stops firing). Verified locally against the live repository state: release `b11` vs HEAD `b12` → dispatch; caught-up `b12` vs `b12` → skip; no releases → dispatch (fail-safe); malformed tag → treated as `b0`. The false header comment and the stale `docs/CI_SYSTEM.md` dispatcher row were rewritten to describe the real mechanism.
+- **b12 can now actually reach the user**: since `VERSION_CODE` is still 12 and the newest release is still b11, the first verify run after this fix dispatches the missing b12 build itself — no manual re-run, no new version bump needed.
+
+### Note
+- App code is unchanged from b12 (which is unchanged from b11): this commit repairs the pipeline that ships builds, not the browser. The b11 APK remains the newest installable artifact until the dispatched b12 build publishes with the full install-decision-tree release notes.
+
 ## [1.1.5] - 2026-12-13 (b12 — installability gates: why "can't install" happened and what now prevents it)
 
 ### Diagnosed (full forensic pass over the published v1.1.5 b11 APK and its release page)
