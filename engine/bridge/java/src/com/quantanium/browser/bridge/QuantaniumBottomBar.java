@@ -22,7 +22,7 @@ import org.chromium.base.supplier.OneshotSupplier;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.ActivityTabProvider;
-import org.chromium.chrome.browser.browser_controls.BottomControlsStacker;
+import org.chromium.chrome.browser.browser_controls.BottomControlsStacker.LayerScrollBehavior;
 import org.chromium.chrome.browser.layouts.LayoutStateProvider;
 import org.chromium.chrome.browser.layouts.LayoutType;
 import org.chromium.chrome.browser.tab.CurrentTabObserver;
@@ -34,12 +34,13 @@ import org.chromium.chrome.browser.theme.ThemeColorProvider;
 import org.chromium.chrome.browser.toolbar.R;
 import org.chromium.chrome.browser.toolbar.ToolbarTabController;
 import org.chromium.chrome.browser.toolbar.bottom.BottomControlsContentDelegate;
-import org.chromium.chrome.browser.toolbar.bottom.BottomControlsCoordinator;
+import org.chromium.chrome.browser.toolbar.bottom.BottomControlsCoordinator.BottomControlsVisibilityController;
 import org.chromium.chrome.browser.ui.android.bars_common.TabSwitcherDrawable;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuCoordinator;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuHandler;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 import org.chromium.components.browser_ui.styles.ChromeColors;
+import org.chromium.components.browser_ui.widget.gesture.BackPressHandler.BackPressResult;
 import org.chromium.ui.widget.ChromeImageButton;
 import org.chromium.url.GURL;
 
@@ -47,9 +48,9 @@ import org.chromium.url.GURL;
  * Native Chromium {@link BottomControlsContentDelegate} for Quantanium's bottom
  * navigation bar (Back, Forward, Home, Tabs, Menu).
  *
- * <p>Hosted inside {@code R.id.bottom_app_bar_container_stub} ({@link
+ * <p>Hosted inside {@code R.id.bottom_app_bar_container_stub} ({@code
  * BottomControlsCoordinator}) by {@code ToolbarManager}, so Chromium's own
- * compositor scene layer, {@link BottomControlsStacker}, {@code
+ * compositor scene layer, {@code BottomControlsStacker}, {@code
  * EdgeToEdgeBottomChin}, top hairline shadow, fullscreen/IME/Hub hiding, and
  * {@code BottomUiThemeColorProvider} drive layout, scroll-off, and theming
  * directly without a window overlay.
@@ -77,7 +78,7 @@ public final class QuantaniumBottomBar
   private final ChromeImageButton mHomeButton;
   private final ChromeImageButton mTabsButton;
   private final ChromeImageButton mMenuButton;
-  private TabSwitcherDrawable mTabSwitcherDrawable;
+  private final TabSwitcherDrawable mTabSwitcherDrawable;
 
   private final CallbackController mCallbackController = new CallbackController();
   private final CurrentTabObserver mCurrentTabObserver;
@@ -85,12 +86,13 @@ public final class QuantaniumBottomBar
   private final Callback<Boolean> mOmniboxFocusObserver;
   private final Callback<Integer> mTabCountObserver;
   private final Callback<TabModel> mCurrentTabModelObserver;
+  private final Callback<TabModelSelector> mTabModelSelectorReadyObserver;
 
   private @Nullable LayoutStateProvider mLayoutStateProvider;
   private @Nullable TabModelSelector mTabModelSelector;
-  private @Nullable BottomControlsCoordinator.BottomControlsVisibilityController
-      mVisibilityController;
+  private @Nullable BottomControlsVisibilityController mVisibilityController;
   private @Nullable Callback<Object> mOnModelTokenChange;
+  private boolean mObservingTabModelSelector;
 
   private @ColorInt int mBackgroundColor;
   private @BrandedColorScheme int mBrandedColorScheme;
@@ -206,7 +208,7 @@ public final class QuantaniumBottomBar
 
     mTabCountObserver =
         count -> {
-          if (mDestroyed || count == null) {
+          if (mDestroyed) {
             return;
           }
           mTabCount = Math.max(0, count);
@@ -214,15 +216,31 @@ public final class QuantaniumBottomBar
         };
     mCurrentTabModelObserver =
         tabModel -> {
-          if (mDestroyed || tabModel == null) {
+          if (mDestroyed) {
             return;
           }
           mIsIncognito = tabModel.isIncognitoBranded();
           mTabCount = Math.max(0, tabModel.getCount());
           syncTabSwitcherDrawable();
         };
-    mTabModelSelectorSupplier.onAvailable(
-        mCallbackController.makeCancelable(this::attachTabModelSelector));
+    mTabModelSelectorReadyObserver =
+        selector -> {
+          if (mDestroyed || mTabModelSelector != null) {
+            return;
+          }
+          if (mObservingTabModelSelector) {
+            mObservingTabModelSelector = false;
+            mTabModelSelectorSupplier.removeObserver(mTabModelSelectorReadyObserver);
+          }
+          attachTabModelSelector(selector);
+        };
+    TabModelSelector existingSelector = mTabModelSelectorSupplier.get();
+    if (existingSelector != null) {
+      attachTabModelSelector(existingSelector);
+    } else {
+      mObservingTabModelSelector = true;
+      mTabModelSelectorSupplier.addSyncObserverAndPostIfNonNull(mTabModelSelectorReadyObserver);
+    }
 
     mCurrentTabObserver =
         new CurrentTabObserver(
@@ -317,7 +335,7 @@ public final class QuantaniumBottomBar
 
   @Override
   public void initializeWithNative(
-      BottomControlsCoordinator.BottomControlsVisibilityController visibilityController,
+      BottomControlsVisibilityController visibilityController,
       Callback<Object> onModelTokenChange) {
     if (mDestroyed) {
       return;
@@ -340,6 +358,10 @@ public final class QuantaniumBottomBar
     mThemeColorProvider.removeThemeColorObserver(this);
     mThemeColorProvider.removeTintObserver(this);
     mCurrentTabObserver.destroy();
+    if (mObservingTabModelSelector) {
+      mObservingTabModelSelector = false;
+      mTabModelSelectorSupplier.removeObserver(mTabModelSelectorReadyObserver);
+    }
     if (mTabModelSelector != null) {
       mTabModelSelector.getCurrentModelTabCountSupplier().removeObserver(mTabCountObserver);
       mTabModelSelector.getCurrentTabModelSupplier().removeObserver(mCurrentTabModelObserver);
@@ -354,8 +376,8 @@ public final class QuantaniumBottomBar
   }
 
   @Override
-  public @BottomControlsStacker.LayerScrollBehavior int getScrollBehavior() {
-    return BottomControlsStacker.LayerScrollBehavior.DEFAULT_SCROLL_OFF;
+  public @LayerScrollBehavior int getScrollBehavior() {
+    return LayerScrollBehavior.DEFAULT_SCROLL_OFF;
   }
 
   @Override

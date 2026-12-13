@@ -204,19 +204,59 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p autopsy-logs
-          FAILED=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
-            | jq -r '.jobs[] | select(.conclusion == "failure") | "\(.id)|\(.name)"')
-          if [ -z "$FAILED" ]; then
-            echo "[autopsy] no failed jobs found (run was cancelled or infra failure)."
-            exit 0
+          # 1. Pull uploaded build-error-* artifacts first (contains
+          # siso_output_tail.txt & FAILED.txt captured directly by Stage XX,
+          # available immediately even before Actions raw logs finish archiving).
+          ERR_ARTS=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/artifacts?per_page=100" 2>/dev/null \
+            | jq -r '.artifacts[] | select((.name | startswith("build-error-")) and (.expired | not)) | "\(.id)|\(.name)"' || true)
+          if [ -n "$ERR_ARTS" ]; then
+            while IFS='|' read -r art_id art_name; do
+              [ -n "$art_id" ] || continue
+              tmp_zip=$(mktemp)
+              tmp_dir=$(mktemp -d)
+              if curl -fsSL --retry 3 --retry-delay 2 \
+                   -H "Authorization: Bearer $GH_TOKEN" \
+                   "https://api.github.com/repos/${REPO}/actions/artifacts/${art_id}/zip" \
+                   -o "$tmp_zip" \
+                 && unzip -q -o "$tmp_zip" -d "$tmp_dir" 2>/dev/null; then
+                safe_art=$(printf '%s' "$art_name" | tr -cd '[:alnum:]_-')
+                for f in "$tmp_dir"/*; do
+                  [ -s "$f" ] || continue
+                  base=$(basename "$f")
+                  cp "$f" "autopsy-logs/${safe_art}_${base}.log"
+                done
+              fi
+              rm -rf "$tmp_zip" "$tmp_dir"
+            done <<< "$ERR_ARTS"
           fi
-          while IFS='|' read -r id name; do
-            safe=$(printf '%s' "$name" | tr ' ' '_' | tr -cd '[:alnum:]_-')
-            gh api "repos/${REPO}/actions/jobs/${id}/logs" > "autopsy-logs/${safe}.log" 2>/dev/null || true
-            printf '%s\n' "$name" >> failed-jobs.txt
-          done <<< "$FAILED"
-          if [ -z "$(ls -A autopsy-logs 2>/dev/null)" ]; then
-            echo "[autopsy] job logs could not be downloaded; skipping diagnosis."
+
+          # 2. Fetch failed job raw logs (retry briefly if Actions archive is
+          # still finalizing; never keep 0-byte files).
+          FAILED=$(gh api "repos/${REPO}/actions/runs/${RUN_ID}/jobs?per_page=100" \
+            | jq -r '.jobs[] | select(.conclusion == "failure") | "\(.id)|\(.name)"' || true)
+          if [ -n "$FAILED" ]; then
+            while IFS='|' read -r id name; do
+              [ -n "$id" ] || continue
+              safe=$(printf '%s' "$name" | tr ' ' '_' | tr -cd '[:alnum:]_-')
+              tmp_log=$(mktemp)
+              for attempt in 1 2 3; do
+                if curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+                     "https://api.github.com/repos/${REPO}/actions/jobs/${id}/logs" \
+                     -o "$tmp_log" 2>/dev/null && [ -s "$tmp_log" ]; then
+                  mv "$tmp_log" "autopsy-logs/${safe}.log"
+                  break
+                fi
+                rm -f "$tmp_log"
+                [ "$attempt" -lt 3 ] && sleep 4
+              done
+              printf '%s\n' "$name" >> failed-jobs.txt
+            done <<< "$FAILED"
+          else
+            echo "unknown" > failed-jobs.txt
+          fi
+
+          if [ -z "$(find autopsy-logs -maxdepth 1 -type f -size +0c 2>/dev/null)" ]; then
+            echo "[autopsy] no non-empty error artifacts or job logs available; skipping diagnosis."
             exit 0
           fi
           python3 engine/tools/ci_doctor.py \
@@ -245,6 +285,28 @@ jobs:
             autopsy-findings.json
             autopsy-new-patterns.json
           if-no-files-found: ignore
+      - name: Trigger Chromium Auto-Resume evaluation
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          # Workflows dispatched with GITHUB_TOKEN never fire downstream
+          # on: workflow_run triggers, so notify Chromium Auto-Resume
+          # explicitly whenever a staged build fails (just as
+          # publish-dispatch invokes chromium-publish.yml).
+          TARGET_BRANCH="main"
+          if [ "${REF_TYPE:-branch}" = "branch" ] && [ -n "${REF_NAME:-}" ]; then
+            TARGET_BRANCH="$REF_NAME"
+          fi
+          echo "[autopsy] dispatching Chromium Auto-Resume for run ${RUN_ID} (branch=${TARGET_BRANCH})..."
+          jq -n --arg rid "${RUN_ID}" --arg branch "${TARGET_BRANCH}" \
+            '{ref: "main", inputs: {run_id: $rid, branch: $branch}}' \
+            | gh api -X POST "repos/${REPO}/actions/workflows/chromium-auto-resume.yml/dispatches" --input -
 
   build-2:
     name: Stage 02

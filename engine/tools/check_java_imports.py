@@ -384,6 +384,16 @@ def collect_findings():
                     continue
                 pkg, simple = cls.rsplit(".", 1)
                 cands = chromium_candidate_roots(pkg, simple + ".java")
+                # Nested Java/Kotlin types (e.g. pkg.Outer.Inner) live inside
+                # the enclosing top-level Outer.java / Outer.kt file.
+                parts = cls.split(".")
+                for idx in range(len(parts) - 1):
+                    if parts[idx] and parts[idx][0].isupper():
+                        outer_pkg = ".".join(parts[:idx])
+                        outer_simple = parts[idx]
+                        cands += chromium_candidate_roots(outer_pkg, outer_simple + ".java")
+                        break
+                cands = list(dict.fromkeys(cands))
                 cands += [c[:-5] + ".kt" for c in list(cands)]
                 # Patched tree: the class is added/modified by a Quantanium patch.
                 if any(c in patched for c in cands):

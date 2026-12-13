@@ -10,6 +10,15 @@ on:
   schedule:
     - cron: '23 */6 * * *'
   workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Failed Chromium Engine Build run ID (optional; auto-detects latest if empty)'
+        required: false
+        default: ''
+      branch:
+        description: 'Branch to inspect and resume on (defaults to main)'
+        required: false
+        default: 'main'
 
 permissions:
   actions: write
@@ -37,16 +46,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
-          EVENT_RUN_ID: ${{ github.event.workflow_run.id || '' }}
+          EVENT_RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id || '' }}
           EVENT_HEAD_SHA: ${{ github.event.workflow_run.head_sha || '' }}
-          BRANCH: ${{ github.event.workflow_run.head_branch || 'main' }}
+          BRANCH: ${{ inputs.branch || github.event.workflow_run.head_branch || 'main' }}
           BUILD_WORKFLOW: 'chromium-build.yml'
           ATTEMPT_CAP: '6'
         run: |
           set -euo pipefail
 
+          BRANCH="${BRANCH:-main}"
           RUNS="repos/$REPO/actions/workflows/$BUILD_WORKFLOW/runs"
           stalled=0
+
+          # 0. When dispatched from autopsy inside the failing build run, give
+          # that triggering run a moment to transition to status=completed so
+          # step 1 doesn't misclassify it as another active build.
+          if [ -n "$EVENT_RUN_ID" ]; then
+            for _ in $(seq 1 18); do
+              trig_status=$(gh api "repos/$REPO/actions/runs/$EVENT_RUN_ID" --jq '.status // "completed"' 2>/dev/null || echo "completed")
+              [ "$trig_status" = "completed" ] && break
+              echo "[quantanium] waiting for triggering run $EVENT_RUN_ID to finalize (status=$trig_status)..."
+              sleep 5
+            done
+          fi
 
           # 1. Never double-dispatch while a Chromium Engine Build is already queued or running.
           active_json=""
@@ -64,8 +86,11 @@ jobs:
 
           # 2. Ignore runs from superseded commits when newer code already landed on main.
           BRANCH_SHA=$(gh api "repos/$REPO/commits/$BRANCH" --jq '.sha')
-          if [ "$EVENT" = "workflow_run" ] && [ -n "$EVENT_HEAD_SHA" ] && [ "$EVENT_HEAD_SHA" != "$BRANCH_SHA" ]; then
-            echo "[quantanium] $BRANCH moved to $BRANCH_SHA (failed run was $EVENT_HEAD_SHA); skipping stale commit."
+          if [ -n "$EVENT_RUN_ID" ] && [ -z "$EVENT_HEAD_SHA" ]; then
+            EVENT_HEAD_SHA=$(gh api "repos/$REPO/actions/runs/$EVENT_RUN_ID" --jq '.head_sha // ""' 2>/dev/null || true)
+          fi
+          if { [ "$EVENT" = "workflow_run" ] || [ -n "$EVENT_RUN_ID" ]; } && [ -n "$EVENT_HEAD_SHA" ] && [ "$EVENT_HEAD_SHA" != "$BRANCH_SHA" ]; then
+            echo "[quantanium] $BRANCH moved to $BRANCH_SHA (failed run $EVENT_RUN_ID was $EVENT_HEAD_SHA); skipping stale commit."
             exit 0
           fi
           HEAD_SHA="${EVENT_HEAD_SHA:-$BRANCH_SHA}"

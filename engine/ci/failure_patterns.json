@@ -38,6 +38,15 @@
       "recorded_from": "runs 48965532337, 48970082219 (chrome_java: View.getOnTouchListener())"
     },
     {
+      "id": "javac-qualified-type-annotation",
+      "title": "Java @Target(TYPE_USE) annotation placed before outer class of a nested type",
+      "match_regex": "error: type annotation ([\\w.$@]+) is not expected here",
+      "root_cause": "Annotation {m1} has @Target(ElementType.TYPE_USE) (e.g. Chromium's @Nullable or @LayerScrollBehavior) and was placed in front of a qualified nested type like @Nullable Outer.Inner instead of importing Inner or writing Outer.@Nullable Inner.",
+      "fix": "Import the nested class/interface directly (e.g. import ...BottomControlsCoordinator.BottomControlsVisibilityController; import ...BottomControlsStacker.LayerScrollBehavior;) and place the annotation immediately before the imported simple name.",
+      "prevention": "Import nested types directly whenever applying Chromium TYPE_USE annotations, and keep the cached Java stub preflight compiling Quantanium sources.",
+      "recorded_from": "run 49058282063 Stage 01 (QuantaniumBottomBar.java:91)"
+    },
+    {
       "id": "javac-cannot-find-symbol",
       "title": "Java symbol not found during full compilation",
       "match_regex": "error: cannot find symbol|error: package ([\\w.]+) does not exist",
