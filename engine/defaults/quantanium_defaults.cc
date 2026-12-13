@@ -16,9 +16,6 @@
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
-#if BUILDFLAG(IS_ANDROID)
-#include "base/android/device_info.h"
-#endif
 #include "chrome/browser/preloading/preloading_prefs.h"
 #include "chrome/common/pref_names.h"
 #include "components/autofill/core/common/autofill_prefs.h"
@@ -174,32 +171,15 @@ void ApplyFeatureDefaults(base::CommandLine* command_line) {
       switches::kDisableFeatures,
       AppendUniqueFeatures(disabled, disable_list, taken));
 
-#if BUILDFLAG(IS_ANDROID)
-  // Quantanium builds with is_desktop_android = true. That build variant does
-  // NOT append --use-mobile-user-agent anywhere, so on ordinary phones and
-  // tablets Chromium 159 takes the mobile UA path but omits the "Mobile"
-  // token, producing a user-agent no real browser ever sends:
-  //   Mozilla/5.0 (Linux; Android 10; K) ... Chrome/159.0.0.0 Safari/537.36
-  // Google's supported-browser check rejects that shape outright and serves
-  // the full-page "Update your browser / Your browser is not supported
-  // anymore" interstitial on google.com (the same check passes for Brave,
-  // Opera and every other Chromium fork, because those all send a real
-  // mobile Chrome user-agent with the Chrome and Mobile tokens intact).
-  // Appending Chromium's own --use-mobile-user-agent switch fixes the UA
-  // string AND the UA-CH metadata together: GetUserAgentInternal() adds the
-  // " Mobile" token and GetMobileBitForUAMetadata() flips Sec-CH-UA-Mobile
-  // to ?1, so the headers stay mutually consistent. Real desktop Android
-  // hardware (PackageManager.FEATURE_PC) and XR headsets keep the desktop
-  // user-agent; base::android::device_info::is_desktop()/is_xr() are the
-  // exact predicates upstream uses for the same decision.
-  if (!base::android::device_info::is_desktop() &&
-      !base::android::device_info::is_xr()) {
-    // "use-mobile-user-agent": components/embedder_support/switches.cc
-    // kUseMobileUserAgent. Referenced by its wire value because command-line
-    // switches are a string protocol shared with Chromium's UA machinery.
-    command_line->AppendSwitch("use-mobile-user-agent");
-  }
-#endif
+  // The mobile-Chrome UA fix deliberately does NOT live in this file. Patch
+  // 0022 derives the " Mobile" token and the Sec-CH-UA-Mobile bit from the
+  // device form factor inside components/embedder_support/
+  // user_agent_utils.cc itself, so every process builds the correct UA with
+  // no dependence on command-line timing. Do not re-add a startup switch
+  // here: the b11-b12 builds appended --use-mobile-user-agent from
+  // ConvertFlagsToSwitches() and the on-device result (Google's "Update
+  // your browser" interstitial persisting on b12) proved that placement
+  // insufficient as the sole carrier of the fix.
 }
 
 void RegisterProfileDefaults(user_prefs::PrefRegistrySyncable* registry) {

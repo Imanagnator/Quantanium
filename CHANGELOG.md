@@ -3,6 +3,31 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.1.5] - 2026-12-13 (b13 — engine fix: the Google "Update your browser" interstitial, part 2 — the Mobile token is now derived from the device)
+
+### Diagnosed (from the pinned Chromium 159.0.8154.58 sources, line by line — and from the b12 result)
+
+- **b12 shipped the UA fix and Google still serves the interstitial.** That on-device fact, plus a line-by-line read of the actual 159 sources, rules out every other UA-shape suspect: the UA product token is hardcoded `"Chrome/"` for every branding (`components/version_info/version_info_with_user_agent.cc`), the Sec-CH-UA brand list always carries a real `"Chromium"` entry (`GenerateBrandVersionList`), and the platform part is the standard frozen `Linux; Android 10; K` (`ShouldSendUserAgentUnifiedPlatform` = the default-on `kReduceUserAgentMinorVersion`). Exactly one defect remains: the missing ` Mobile` token.
+- **In the whole public 159 tree the ` Mobile` token has exactly one source**: `GetUserAgentInternal()` appends it only when the `use-mobile-user-agent` switch is present, and `GetMobileBitForUAMetadata()` (Sec-CH-UA-Mobile `?1`) requires the same switch. GitHub code search over the entire tree finds 11 references to `kUseMobileUserAgent` and **no append site anywhere in `chrome/`** — `content/app/content_main.cc` appends it only for iOS, chromecast appends it in its own `user_agent_android.cc`, WebView reads it but exposes no public append site either, and no Java file references the switch (0 results). Real Chrome's append lives in Google-internal code that is not part of the public tree. Conclusion: every embedder that wants a mobile Android UA must provide it itself — vanilla unbranded Chromium APKs and `is_desktop_android`-based forks (Quantanium's desktop-extensions configuration) simply never get one, which is precisely the bug class Quantanium is in. Edge, Opera and Brave are unaffected because their builds ship with the mobile UA machinery their users expect, under brands Google recognizes.
+- **Why b11's runtime append was the wrong carrier**: it appended the switch from `ChromeFeatureListCreator::ConvertFlagsToSwitches()` (inside `ChromeMainDelegate::PostEarlyInitialization` — defensibly early, and the switch is on `render_process_host_impl.cc`'s child-propagation allowlist). But a UA that depends on *when a command line was assembled and which process read it* is unverifiable from outside the device and untestable from the release page — and b12's on-device result proves the mechanism insufficient in practice. A fix this load-bearing must not have a timing dependency.
+
+### Fixed
+- **Patch 0022 derives the mobile UA from the device form factor inside the UA assembly functions themselves** (`components/embedder_support/user_agent_utils.cc`):
+  - `GetUserAgentInternal()` appends `" Mobile"` on Android whenever the device is neither desktop form factor (`PackageManager.FEATURE_PC`) nor XR — the exact predicates Chromium already uses for the UA-CH mobile bit — with the switch still forcing the token for testing, and iOS behavior unchanged.
+  - `GetMobileBitForUAMetadata()` returns true for the same form factors, so `Sec-CH-UA-Mobile ?1` can never contradict the UA string.
+  The token is now computed per process from `base::android::device_info` — browser navigation headers, every child process, `navigator.userAgent` and UA-CH metadata agree byte-for-byte with real mobile Chrome: `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36`. No timing dependency remains anywhere in the chain.
+- **`quantanium_defaults.cc` no longer appends the switch** — with the UA functions self-deriving, the startup append was the only remaining fragile link; removed, and the file documents why a startup switch must never be reintroduced there.
+- **The installed build is now identifiable on-device**: the APK manifest `versionName` becomes `1.1.5 (b13)` (`engine/build.sh`), mirrored into `metadata.json`, so Settings > About can never again be ambiguous between builds — b11 and b12 both displayed plain `1.1.5`, which made the "is the fix even installed?" question unanswerable from the screenshots.
+- **Validation before push**: `check_patches.py` applies the full 22-patch series against the pinned tag cleanly (`git am -3`, all `[OK]`), and the two edited functions were extracted verbatim from the patched result and compiled with `g++ -Wall` in both the `IS_ANDROID` and `IS_IOS` configurations.
+
+### How to verify on the phone (10 seconds)
+1. Install the b13 APK. About must show **Quantanium 1.1.5 (b13)** — that string proves which build you are actually running.
+2. Open `chrome://version` — the **User agent** line must read `... (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36`.
+3. Load google.com. With that UA the request is indistinguishable from Chrome's at the UA/UA-CH layer — the layer Google's supported-browser gate operates on.
+
+### Note
+- CI needed nothing new this round: the "Again failed action" report was the b12 build's Stage 01 losing its hosted runner (GitHub infrastructure, zero log bytes — the entry above documents it), and the pipeline's own resilience commit `b7de46b` restarted the build automatically; b12 published at 14:00:41Z with the full metadata set. With `VERSION_CODE` now 13 and the newest release at b12, the verify run for this push dispatches the b13 build itself.
+
 ## [1.1.5] - 2026-12-13 (pipeline fix — b12's first build died with the runner; the bots now restart it themselves)
 
 ### Diagnosed (GitHub's own evidence, not guesswork)

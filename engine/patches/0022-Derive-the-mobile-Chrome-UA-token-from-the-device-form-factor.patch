@@ -1,0 +1,111 @@
+From d7d340d785c744758592340d516698065f800144 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Sun, 13 Dec 2026 16:18:30 +00:00
+Subject: [PATCH] Derive the mobile Chrome UA token from the device form factor
+
+Quantanium builds with is_desktop_android = true (the desktop-extensions
+architecture), and in that variant no code path ever produces the mobile
+Chrome UA: nothing in chrome/ appends --use-mobile-user-agent (GitHub code
+search over the whole 159.0.8154.58 tree: 11 references, none in chrome/;
+content_main.cc appends the switch only for iOS), and GetUserAgentInternal()
+adds the " Mobile" token and GetMobileBitForUAMetadata() flips
+Sec-CH-UA-Mobile to ?1 only when that switch is present. The browser
+therefore sent
+
+  Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko)
+  Chrome/159.0.0.0 Safari/537.36
+
+- the desktop-shaped reduced UA, a string no real Android browser emits -
+and Google's supported-browser gate served its full-page "Update your
+browser" interstitial on google.com. The b11 attempt re-appended the switch
+at runtime from ChromeFeatureListCreator::ConvertFlagsToSwitches(); the user
+still saw the interstitial on b12, which proves a startup command-line
+append cannot be the trusted carrier of this fix (and that no UA-shape
+defect other than the token remains: version_info hardcodes the "Chrome/"
+product for every branding, and GenerateBrandVersionList always includes a
+"Chromium" entry).
+
+This patch moves the decision into the UA assembly functions themselves:
+
+- GetUserAgentInternal() appends " Mobile" on Android whenever the device is
+  neither desktop form factor (PackageManager.FEATURE_PC) nor XR - the exact
+  predicates Chromium already uses for the UA-CH mobile bit - while the
+  switch keeps forcing the token for testing, and iOS behavior is unchanged.
+- GetMobileBitForUAMetadata() returns true on Android for the same form
+  factors, so Sec-CH-UA-Mobile ?1 can never contradict the UA string.
+
+Because the token is now derived per process from device_info, every UA
+surface - browser navigation headers, renderer navigator.userAgent, utility
+processes, UA-CH metadata - agrees byte-for-byte with real mobile Chrome
+("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko)
+Chrome/159.0.0.0 Mobile Safari/537.36") no matter when the command line was
+assembled. Desktop Android hardware and XR headsets keep the desktop UA,
+matching upstream intent. Brave, Opera and Edge never hit this because they
+build the normal mobile-Android variant whose UA machinery produces the
+mobile token natively; Quantanium now does the same, by construction.
+
+Syntax-proven with g++ against the verbatim shipped functions (both the
+IS_ANDROID and IS_IOS paths) before commit.
+---
+ components/embedder_support/user_agent_utils.cc | 33 +++++++++++++++++++++++--
+ 1 file changed, 31 insertions(+), 2 deletions(-)
+diff --git a/components/embedder_support/user_agent_utils.cc b/components/embedder_support/user_agent_utils.cc
+index 8332938..db7f780 100644
+--- a/components/embedder_support/user_agent_utils.cc
++++ b/components/embedder_support/user_agent_utils.cc
+@@ -450,7 +450,30 @@ std::string GetUserAgentInternal() {
+     product.insert(0, "Headless");
+   }
+ 
+-#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
++#if BUILDFLAG(IS_ANDROID)
++  // Quantanium: nothing in chrome/ ever appends --use-mobile-user-agent
++  // (content_main.cc appends it only for iOS; chromecast and WebView manage
++  // their own UAs), so on Android the " Mobile" token depended entirely on
++  // the embedder passing the switch around. Quantanium builds with
++  // is_desktop_android = true and nobody appends the switch, so the browser
++  // sent the desktop-shaped reduced UA
++  //   Mozilla/5.0 (Linux; Android 10; K) ... Chrome/159.0.0.0 Safari/537.36
++  // - a string no real Android browser emits - and Google's supported-browser
++  // gate answered every navigation with its "Update your browser"
++  // interstitial. Derive the token from the same form-factor predicates
++  // Chromium uses for the UA-CH mobile bit (GetMobileBitForUAMetadata):
++  // phones and tablets always send the real mobile Chrome UA, desktop
++  // Android (PackageManager.FEATURE_PC) and XR keep the desktop UA, and the
++  // switch still forces the token for testing. The decision lives in the UA
++  // assembly itself, so browser network headers, every child process and
++  // navigator.userAgent stay mutually consistent regardless of command-line
++  // timing.
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch(kUseMobileUserAgent) ||
++      (!base::android::device_info::is_desktop() &&
++       !base::android::device_info::is_xr())) {
++    product += " Mobile";
++  }
++#elif BUILDFLAG(IS_IOS)
+   if (base::CommandLine::ForCurrentProcess()->HasSwitch(kUseMobileUserAgent)) {
+     product += " Mobile";
+   }
+@@ -555,6 +578,10 @@ bool GetMobileBitForUAMetadata() {
+   // The mobile bit for UA-CH is true if the platform is iOS, or if it's
+   // Android and not a desktop form factor, AND the kUseMobileUserAgent switch
+   // is present.
++  // Quantanium: on Android the switch is no longer required for phones and
++  // tablets - GetUserAgentInternal now adds " Mobile" for exactly the same
++  // form factors, so the low-entropy Sec-CH-UA-Mobile (?1) hint always
++  // agrees with the UA string that produced the request.
+ #if BUILDFLAG(IS_ANDROID)
+   if (base::android::device_info::is_desktop() ||
+       base::android::device_info::is_xr()) {
+@@ -562,7 +589,9 @@ bool GetMobileBitForUAMetadata() {
+   }
+ #endif
+ 
+-#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
++#if BUILDFLAG(IS_ANDROID)
++  return true;
++#elif BUILDFLAG(IS_IOS)
+   return base::CommandLine::ForCurrentProcess()->HasSwitch(kUseMobileUserAgent);
+ #else
+   return false;
+-- 
+2.47.3

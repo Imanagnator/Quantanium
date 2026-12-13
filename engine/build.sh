@@ -134,9 +134,13 @@ write_gn_args() {
         echo "android_channel = \"$([ "$ENGINE_BUILD_MODE" = "debug" ] && echo dev || echo stable)\""
         echo "quantanium_version_code = \"${QUANTANIUM_APK_VERSION_CODE}\""
         # Quantanium releases carry their own version number (version.properties
-        # in this repository); the APK manifest shows it instead of the
-        # Chromium engine version. Consumed by patch 0018 in chrome_public_apk_tmpl.gni.
-        echo "quantanium_version_name = \"${QUANTANIUM_VERSION}\""
+        # in this repository); the APK manifest shows it with the Quantanium
+        # build code appended ("1.1.5 (b13)"), so Settings > About identifies
+        # the exact installed build unambiguously — b11 and b12 both displayed
+        # plain "1.1.5", which made the "is the fix even installed?" question
+        # unanswerable on-device. Consumed by patch 0018 in
+        # chrome_public_apk_tmpl.gni; metadata.json mirrors the same string.
+        echo "quantanium_version_name = \"${QUANTANIUM_VERSION} (b${QUANTANIUM_BUILD_CODE})\""
     } >> "$tmp_args"
 
     if [ ! -f "$out_args" ] || ! cmp -s "$tmp_args" "$out_args"; then
@@ -504,11 +508,11 @@ fi
 # than confusing the publish gate later.
 python3 - "$RELEASE_DIR" "$OUT_NAME" "$ENGINE_BUILD_MODE" "$QUANTANIUM_TARGET_CPU" \
     "$QUANTANIUM_KIND" "$QUANTANIUM_VERSION" "$QUANTANIUM_APK_VERSION_CODE" \
-    "$CHROMIUM_PIN" "$DIAG_DIR" <<'PYEOF'
+    "$CHROMIUM_PIN" "$DIAG_DIR" "$QUANTANIUM_BUILD_CODE" <<'PYEOF'
 import hashlib, json, os, re, sys
 
 (release_dir, out_name, mode, arch, kind, version, version_code,
- chromium_pin, diag_dir) = sys.argv[1:10]
+ chromium_pin, diag_dir, build_code) = sys.argv[1:11]
 apk = os.path.join(release_dir, out_name)
 
 def sha256_file(path: str) -> str:
@@ -530,7 +534,10 @@ from datetime import datetime, timezone
 meta = {
     "schema": "quantanium-release-metadata/1",
     "package": "com.quantanium.browser.debug" if mode == "debug" else "com.quantanium.browser",
-    "version_name": version,
+    # Must byte-match the manifest versionName (the quantanium_version_name GN
+    # arg written above): "1.1.5 (b13)" style, so the release page and the
+    # device's About screen identify the same build.
+    "version_name": f"{version} (b{build_code})",
     "version_code": int(version_code or 0),
     "mode": mode,
     "arch": arch,
