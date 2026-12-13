@@ -14,7 +14,14 @@ is_debug = false
 is_component_build = false
 dcheck_always_on = false
 
-symbol_level = 0
+# symbol_level=1 keeps function names + line tables in the unstripped
+# libchrome.so that build.sh archives to release/symbols/. symbol_level=0 made
+# every native crash tombstone (e.g. the libc++ "vector[] index out of bounds"
+# abort reported on-device) unsymbolizable, so the crashing function could never
+# be identified. The APK itself stays stripped; only the debugging archive
+# grows. blink/v8 stay at 0: blink runs in the renderer process, and this keeps
+# the symbol archive and link time bounded.
+symbol_level = 1
 blink_symbol_level = 0
 v8_symbol_level = 0
 chrome_pgo_phase = 2
