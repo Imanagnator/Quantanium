@@ -3,6 +3,20 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.1.5] - 2026-12-13 (pipeline fix — b12's first build died with the runner; the bots now restart it themselves)
+
+### Diagnosed (GitHub's own evidence, not guesswork)
+
+- **The first b12 build attempt (run `49108409837`) died with GitHub's infrastructure, not with our code.** Stage 01 ran for ~64 minutes (the same stage took **16.6 minutes** in the successful b11 build), then GitHub annotated the job with the runner-loss verdict verbatim: *"The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error."* The job left **zero log bytes** (the log endpoint returns `BlobNotFound`) and **zero artifacts** — nothing to autopsy, nothing to resume. The Autopsy bot correctly reported "no non-empty error artifacts or job logs available; skipping diagnosis", and the `build-error`/checkpoint machinery was never reached because Stage 01 never finished.
+- **Auto-Resume then hit its own design gap and gave up**: *"No surviving checkpoint found for d92ac4b…" → exit 1.* Correct under the old rules — a resume without a checkpoint artifact is impossible — but it left the release path stuck with no self-recovery, because the exact situation where no checkpoint exists (crash before Stage 01 completes) is precisely the situation where a **restart** (not a resume) is the right move.
+
+### Fixed
+- **Auto-Resume restarts instead of dead-ending when there is no checkpoint** (`.github/workflows/chromium-auto-resume.yml`): the "No surviving checkpoint" branch no longer stalls and exits; it dispatches a fresh build (mode/arch/kind defaulting to the standing release path debug/arm64/apk), still under the per-commit 6-bot-resume cap. It cannot clobber or skip a checkpoint: the build's own `resolve` job re-finds any surviving checkpoint artifact when `resume_run_id` is empty, so with none present the build simply starts at Stage 01. The run summary explains the evidence (runner-loss annotation, zero logs) for the human reading it later.
+- **Dispatcher gained a race guard** (`.github/workflows/engine-verify.yml`): if a build for the *same head SHA* is already queued or running when the release-behind check fires, it skips instead of queueing a duplicate serial build that would publish the same release twice. Builds of *older* SHAs never block a newer dispatch — an in-progress build of stale code must not stop the newer version from being built.
+
+### Note
+- With `VERSION_CODE` still 12 and the newest release still b11, the verify run for this push dispatches the missing b12 build itself; if the runner-loss failure repeats, Auto-Resume now restarts it without human intervention (cap: 6). App code unchanged from b11/b12.
+
 ## [1.1.5] - 2026-12-13 (pipeline fix — the release dispatcher silently dropped the b12 build)
 
 ### Diagnosed (from run logs, not from memory)

@@ -186,16 +186,26 @@ jobs:
 
           if [ -z "$RESUME_RUN_ID" ]; then
             {
-              echo "## No surviving checkpoint found to auto-resume"
+              echo "## No surviving checkpoint — dispatching a fresh build"
               echo
               echo "No interrupted run on \`$HEAD_SHA\` retained a non-expired \`quantanium-ckpt-*\` artifact."
-              echo "Trigger **Chromium Engine Build** manually to start a fresh build."
+              echo "That is the signature of an infrastructure crash before Stage 01 completed — e.g. run"
+              echo "\`49108409837\`: GitHub annotated \"The hosted runner lost communication with the server\","
+              echo "and the job left zero logs and zero artifacts (b11's Stage 01 normally takes ~17 min;"
+              echo "this one starved for ~64 min before being reaped)."
+              echo "A checkpoint resume is impossible in this state, so the bot restarts the build from"
+              echo "Stage 01, still under the per-commit bot-resume cap below. (Previously this case exited"
+              echo "with 'No surviving checkpoint found' and the release path stayed stuck until a human"
+              echo "noticed.)"
             } >> "$GITHUB_STEP_SUMMARY"
-            stall "No surviving checkpoint found for $HEAD_SHA."
-            exit "$stalled"
+            echo "[quantanium] no checkpoint for $HEAD_SHA; will dispatch a fresh build (cap-checked below)."
+            CKPT_NAME=""
+          else
+            echo "[quantanium] resuming from $CKPT_NAME (run $RESUME_RUN_ID)"
           fi
 
-          # 6. Respect bot resume safety limit per commit SHA.
+          # 6. Respect bot resume safety limit per commit SHA — applies to both
+          # checkpoint resumes and fresh restarts.
           bot_resumes=$(jq '[.workflow_runs[] | select(.actor.login == "github-actions[bot]")] | length' <<<"$all_runs_json")
           if [ "$bot_resumes" -ge "$ATTEMPT_CAP" ]; then
             {
@@ -207,14 +217,28 @@ jobs:
             exit "$stalled"
           fi
 
-          trimmed="${CKPT_NAME#quantanium-ckpt-}"
-          trimmed="${trimmed%-b}"
-          IFS='-' read -r mode arch kind <<< "$trimmed"
-          mode="${mode:-debug}"
-          arch="${arch:-arm64}"
-          kind="${kind:-apk}"
+          if [ -n "$CKPT_NAME" ]; then
+            trimmed="${CKPT_NAME#quantanium-ckpt-}"
+            trimmed="${trimmed%-b}"
+            IFS='-' read -r mode arch kind <<< "$trimmed"
+            mode="${mode:-debug}"
+            arch="${arch:-arm64}"
+            kind="${kind:-apk}"
 
-          echo "[quantanium] dispatching auto-resume from run $RESUME_RUN_ID on branch $BRANCH ($CKPT_NAME: mode=$mode arch=$arch kind=$kind)"
-          jq -n --arg ref "$BRANCH" --arg mode "$mode" --arg arch "$arch" --arg kind "$kind" --arg rid "$RESUME_RUN_ID" \
-            '{ref: $ref, inputs: {mode: $mode, arch: $arch, kind: $kind, resume_run_id: $rid, fresh: false}}' \
-            | gh api -X POST "repos/${REPO}/actions/workflows/${BUILD_WORKFLOW}/dispatches" --input -
+            echo "[quantanium] dispatching auto-resume from run $RESUME_RUN_ID on branch $BRANCH ($CKPT_NAME: mode=$mode arch=$arch kind=$kind)"
+            jq -n --arg ref "$BRANCH" --arg mode "$mode" --arg arch "$arch" --arg kind "$kind" --arg rid "$RESUME_RUN_ID" \
+              '{ref: $ref, inputs: {mode: $mode, arch: $arch, kind: $kind, resume_run_id: $rid, fresh: false}}' \
+              | gh api -X POST "repos/${REPO}/actions/workflows/${BUILD_WORKFLOW}/dispatches" --input -
+          else
+            # Fresh restart after a crash that produced no checkpoint. The
+            # build's resolve job re-finds any surviving checkpoint artifact
+            # on its own when resume_run_id is empty, so this cannot
+            # accidentally skip ahead or clobber a checkpoint; with none
+            # present it simply starts at Stage 01. The standing release path
+            # is debug/arm64/apk (release builds are manual), matching what
+            # the verify dispatcher sends.
+            echo "[quantanium] dispatching fresh build on branch $BRANCH (mode=debug arch=arm64 kind=apk)"
+            jq -n --arg ref "$BRANCH" \
+              '{ref: $ref, inputs: {mode: "debug", arch: "arm64", kind: "apk", fresh: false}}' \
+              | gh api -X POST "repos/${REPO}/actions/workflows/${BUILD_WORKFLOW}/dispatches" --input -
+          fi
