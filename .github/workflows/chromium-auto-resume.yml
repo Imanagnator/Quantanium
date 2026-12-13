@@ -32,6 +32,7 @@ jobs:
   resume-check:
     name: Evaluate interrupted Chromium build
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'schedule' ||

@@ -245,6 +245,50 @@ def main() -> int:
             print(f"[SKIP] {msg}")
             return 0
 
+        # Chromium's pinned JDK emits turbine stubs at its own class-file
+        # version (pin 159 -> major 69 -> needs javac >= 25). A mismatch fails
+        # every compile with "class file has wrong version N.0" — check the
+        # requirement up front and name the fix instead.
+        from export_java_stubs import jar_class_file_major
+
+        required_major = manifest.get("required_java_major")
+        if not required_major:
+            probe_max = 0
+            for root, _dirs, files in os.walk(stubs_dir):
+                for fn in files:
+                    if fn.endswith(".jar"):
+                        probe_max = max(
+                            probe_max, jar_class_file_major(os.path.join(root, fn))
+                        )
+            required_major = probe_max - 44 if probe_max else 0
+        ver_out = subprocess.run(
+            [javac_bin, "-version"], capture_output=True, text=True, timeout=120
+        )
+        ver_match = re.search(
+            r"javac\s+(\d+)", ver_out.stdout + ver_out.stderr
+        )
+        javac_major = int(ver_match.group(1)) if ver_match else 0
+        if required_major and javac_major and javac_major < required_major:
+            print(
+                f"[FAIL] Chromium stubs for pin {pin} need javac >= Java {required_major}"
+                f" (turbine class-file major {required_major + 44}, emitted by the JDK"
+                f" Chromium's third_party/jdk pins), but this gate has javac {javac_major}.",
+                file=sys.stderr,
+            )
+            print(
+                "Fix: run the gate with JDK "
+                f"{required_major}+ (CI: actions/setup-java@v4, distribution temurin,"
+                f" java-version '{required_major}'; locally: put a JDK {required_major}+"
+                " javac on PATH).",
+                file=sys.stderr,
+            )
+            return 1
+        if required_major and javac_major:
+            print(
+                f"[gate] javac {javac_major} satisfies the stub requirement"
+                f" (Java {required_major})."
+            )
+
         targets = manifest.get("targets", {})
         sdk_jars = resolve_jars(stubs_dir, manifest.get("sdk_jars", []))
         if not sdk_jars:
@@ -272,10 +316,17 @@ def main() -> int:
         bridge_classes = os.path.join(work_dir, "classes_bridge")
         jni_dir = os.path.join(work_dir, "gen_jni")
 
+        # Prefer the FULL transitive javac classpath over the turbine list.
+        # turbine's interface_classpath contains only DIRECT deps, but javac
+        # must resolve whole supertype chains: with the 6-jar turbine list,
+        # ComponentActivity's LifecycleOwner / ViewModelStoreOwner /
+        # SavedStateRegistryOwner / NavigationEventDispatcherOwner supertypes
+        # are unreachable and ui_java false-fails (bug reproduced against the
+        # real v1.1.4 b9 stubs on 2026-12-13; the 39-jar javac list compiles).
         api_info = targets.get("api_java", {})
         api_cp = resolve_jars(
             stubs_dir,
-            api_info.get("turbine_classpath") or api_info.get("javac_classpath", []),
+            api_info.get("javac_classpath") or api_info.get("turbine_classpath", []),
         )
         api_sdk = resolve_jars(stubs_dir, api_info.get("sdk_jars", [])) or sdk_jars
         if not run_javac(javac_bin, "api_java", api_sources, api_cp, api_sdk, api_classes):
@@ -284,7 +335,7 @@ def main() -> int:
         ui_info = targets.get("ui_java", {})
         ui_cp = [api_classes] + resolve_jars(
             stubs_dir,
-            ui_info.get("turbine_classpath") or ui_info.get("javac_classpath", []),
+            ui_info.get("javac_classpath") or ui_info.get("turbine_classpath", []),
         )
         ui_sdk = resolve_jars(stubs_dir, ui_info.get("sdk_jars", [])) or sdk_jars
         if not run_javac(javac_bin, "ui_java", ui_sources, ui_cp, ui_sdk, ui_classes):

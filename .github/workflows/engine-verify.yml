@@ -14,10 +14,17 @@ permissions:
   contents: read
   actions: write
 
+# Superseded pushes cancel their own verify; the dispatcher lives in the
+# newest run, so no build dispatch is ever lost.
+concurrency:
+  group: engine-verify-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify-engine:
     name: Validate Workflows, Scripts & Upstream Chromium Patches
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
@@ -61,6 +68,7 @@ jobs:
           python3 -m py_compile engine/refresh.py \
             engine/tools/check_patches.py engine/tools/check_java_imports.py \
             engine/tools/export_java_stubs.py engine/tools/compile_check_java.py \
+            engine/tools/render_release_notes.py \
             engine/tools/ci_doctor.py \
             engine/tools/google_scan.py \
             engine/tools/license_audit.py
@@ -123,6 +131,18 @@ jobs:
           unzip -q -o engine/.cache/java-stubs/artifact.zip -d engine/.cache/java-stubs
           rm -f engine/.cache/java-stubs/artifact.zip
           ls -lh "engine/.cache/java-stubs/quantanium-java-stubs-${PIN}.tar.zst"
+
+      - name: Install gate JDK (must match the stubs' class-file version)
+        if: steps.stub_meta.outputs.artifact_id != 'none'
+        uses: actions/setup-java@v4
+        with:
+          # Chromium 159's pinned third_party/jdk emits turbine stubs with
+          # class-file major 69 (Java 25); javac must be at least that new or
+          # compile_check_java.py refuses with an actionable error naming this
+          # step. Bump when a future pin's exporter reports a higher
+          # required_java_major (the gate prints it on mismatch).
+          distribution: temurin
+          java-version: '25'
 
       - name: Compile-check Quantanium Java against cached Chromium stubs
         shell: bash

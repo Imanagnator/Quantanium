@@ -32,6 +32,7 @@ jobs:
   check-upstream:
     name: Check Chromium Stable & Test Quantanium Patches
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository

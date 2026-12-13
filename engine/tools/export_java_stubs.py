@@ -74,6 +74,33 @@ def strip_quantanium_entries(src_jar: str, dst_jar: str) -> int:
     return stripped
 
 
+def jar_class_file_major(jar_path: str) -> int:
+    """Class-file major version of the jar's first readable .class entry (0 if none).
+
+    Chromium's turbine output is compiled with the JDK version Chromium's
+    third_party/jdk pins, which moves between engine pins (159 emits major 69,
+    i.e. Java 25). Every class in one jar shares the same target version, so a
+    first-entry probe is enough per jar; the exporter records the MAX across
+    all staged jars in the manifest so the stub consumer can demand a javac at
+    least that new instead of failing with the cryptic
+    "class file has wrong version" error.
+    """
+    try:
+        with zipfile.ZipFile(jar_path, "r") as z:
+            for name in z.namelist():
+                if not name.endswith(".class"):
+                    continue
+                with z.open(name) as f:
+                    header = f.read(8)
+                if len(header) < 8 or header[:4] != b"\xca\xfe\xba\xbe":
+                    continue
+                major = int.from_bytes(header[6:8], "big")
+                return major
+    except Exception:
+        return 0
+    return 0
+
+
 def export_stubs(out_dir: str, pin: str, output_path: str) -> int:
     out_dir = os.path.realpath(out_dir)
     if not os.path.isdir(out_dir):
@@ -176,6 +203,11 @@ def export_stubs(out_dir: str, pin: str, output_path: str) -> int:
                 ),
             }
 
+        max_major = 0
+        for rel in staged_map.values():
+            max_major = max(max_major, jar_class_file_major(os.path.join(stage_dir, rel)))
+        required_java_major = max_major - 44 if max_major else 0
+
         manifest = {
             "schema": 1,
             "chromium_pin": pin,
@@ -183,12 +215,17 @@ def export_stubs(out_dir: str, pin: str, output_path: str) -> int:
                 "%Y-%m-%dT%H:%M:%SZ"
             ),
             "sdk_jars": sdk_jars,
+            "required_java_major": required_java_major,
             "targets": {
                 "api_java": collect_target(api_turbine_path, api_javac_path),
                 "ui_java": collect_target(ui_turbine_path, ui_javac_path),
                 "chrome_java": {"classpath": chrome_cp},
             },
         }
+        print(
+            f"[stubs] stubs require javac >= Java {required_java_major}"
+            f" (class-file major {max_major})"
+        )
         with open(os.path.join(stage_dir, "manifest.json"), "w", encoding="utf-8") as f:
             json.dump(manifest, f, indent=2)
 

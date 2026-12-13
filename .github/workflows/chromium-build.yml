@@ -65,6 +65,7 @@ jobs:
   resolve:
     name: Resolve Version & Build Mode
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       mode: ${{ steps.meta.outputs.mode }}
       arch: ${{ steps.meta.outputs.arch }}

@@ -32,6 +32,7 @@ jobs:
   publish:
     name: Attest & Publish GitHub Release
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
 
     steps:
@@ -124,24 +125,33 @@ jobs:
 
           SHA_LINE=$(head -n1 SHA256SUMS.txt)
           SHA_HASH=$(echo "$SHA_LINE" | awk '{print $1}')
-          {
-            echo "| Field | Value |"
-            echo "| --- | --- |"
-            echo "| **Quantanium Version** | \`${QUANTANIUM_VERSION}\` (build ${QUANTANIUM_BUILD_CODE}) |"
-            echo "| **Chromium Engine** | \`${CHROMIUM_PIN}\` |"
-            echo "| **Package ID** | \`${APP_PACKAGE}\` |"
-            echo "| **ABI / Mode** | \`${QUANTANIUM_ARCH}\` / \`${QUANTANIUM_MODE}\` (\`${QUANTANIUM_KIND}\`) |"
-            echo "| **SHA-256** | \`${SHA_HASH}\` |"
-            echo "| **Build Run** | #${{ steps.find_art.outputs.run_id }} |"
-            echo "| **License & Attribution** | \`GPL-3.0-only\` — Copyright © 2026 **Tamal Mitra** (see \`LICENSE\`, \`NOTICE\`, \`CREDITS.md\`) |"
-            echo ""
-            echo "### Install Notes"
-            echo "- Download the \`.apk\` file from **Assets** below (do not download internal \`quantanium-ckpt-*\` build-cache files from GitHub Actions)."
-            echo "- If updating from an older build fails with a package conflict, uninstall the old \`Chromium\` / \`com.quantanium.browser.debug\` package once and install this APK cleanly."
-          } > ../release-notes.md
+          APK_FILE=$(ls Quantanium-*.apk 2>/dev/null | head -n1 || true)
+
+          # Release notes come from a versioned, locally-testable tool so the
+          # published page always carries the real CHANGELOG section, a plain
+          # explanation of the signing mode (and why debug builds are marked
+          # Pre-release), and the APK certificate fingerprint.
+          # NOTE: this step runs inside publish-dist/, so the tool and the
+          # changelog are addressed via $GITHUB_WORKSPACE.
+          python3 "$GITHUB_WORKSPACE/engine/tools/render_release_notes.py" \
+            --version "$QUANTANIUM_VERSION" \
+            --build "$QUANTANIUM_BUILD_CODE" \
+            --mode "$QUANTANIUM_MODE" \
+            --arch "$QUANTANIUM_ARCH" \
+            --kind "$QUANTANIUM_KIND" \
+            --pin "$CHROMIUM_PIN" \
+            --package "$APP_PACKAGE" \
+            --sha "$SHA_HASH" \
+            --run-id "${{ steps.find_art.outputs.run_id }}" \
+            --repo "${{ github.repository }}" \
+            --apk "$APK_FILE" \
+            --changelog "$GITHUB_WORKSPACE/CHANGELOG.md" \
+            --out release-notes.md
 
           echo "pin=$CHROMIUM_PIN" >> "$GITHUB_OUTPUT"
           echo "q_ver=$QUANTANIUM_VERSION" >> "$GITHUB_OUTPUT"
+          echo "build_code=$QUANTANIUM_BUILD_CODE" >> "$GITHUB_OUTPUT"
+          echo "mode=$QUANTANIUM_MODE" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "draft=$IS_DRAFT" >> "$GITHUB_OUTPUT"
           echo "prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
@@ -163,7 +173,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: "Quantanium v${{ steps.meta.outputs.q_ver }}"
+          name: "Quantanium v${{ steps.meta.outputs.q_ver }} (build ${{ steps.meta.outputs.build_code }})${{ steps.meta.outputs.mode == 'debug' && ' — debug preview' || '' }}"
           body_path: release-notes.md
           draft: ${{ steps.meta.outputs.draft == 'true' }}
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}

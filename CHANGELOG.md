@@ -3,6 +3,21 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.1.4] - 2026-12-13 (b10 — production-grade release pipeline; app code identical to b9)
+
+### Fixed
+- **The javac compile gate now really compiles — two false-negative bugs found and fixed with the first real stubs**: v1.1.4 b9 exported the first Chromium 159 stub bundle (`quantanium-java-stubs-159.0.8154.58`, run `49071059525`), which let the gate run for real for the first time — and it immediately failed Quantanium code that the actual engine build compiles fine. Bug 1: the gate preferred turbine's *direct-deps* classpath (6 jars) over the full transitive javac classpath (39 jars), so `ComponentActivity`'s supertypes (`LifecycleOwner`, `ViewModelStoreOwner`, `SavedStateRegistryOwner`, `NavigationEventDispatcherOwner`) were unreachable and `ui_java` false-failed. The gate now uses the full transitive classpath. Bug 2: Chromium 159's pinned JDK emits turbine jars at class-file major 69 (Java 25); javac 21 rejects them with "class file has wrong version". The stub manifest now records `required_java_major`, the gate refuses with an actionable message naming the fix, and the verify workflow installs JDK 25 before running the gate. Both fixes proven locally against the real b9 stubs with Temurin 25: api_java (10 files), ui_java (2 files) and the full quantanium bridge inside chrome_java (5 files) all compile green.
+
+### Changed
+- **Release pages are now production grade**: release bodies are rendered by a versioned, locally-tested tool (`engine/tools/render_release_notes.py`) — the real CHANGELOG section for the built version, the full build-metadata table, a plain-language "Which app is this?" section, and SHA-256 + signing-certificate verification instructions. The release title now carries the build code and mode ("Quantanium v1.1.4 (build 9) — debug preview"). Every debug release explains on the page **why it is marked Pre-release** (developer preview signed with the public key — deliberate, never a failure state) — this was the user's "why is it showing this" question.
+- **Release signing is one paste away**: a dedicated release keystore (PKCS12, RSA 4096, 30-year validity, alias `quantanium`, cert SHA-256 `09dd6c1b…`) was generated and delivered to the repository owner with the exact three secret values (`UPLOAD_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`) ready to paste into GitHub. The secret names match the existing fast-fail guard in the stage action; once pasted, release-mode builds publish full **Stable** releases (package `com.quantanium.browser`, installs alongside the debug package). `docs/KEYSTORE_SETUP.md` rewritten around the generated bundle, and `docs/CI_SYSTEM.md` documents both signing modes and the gate's JDK rule.
+
+### Added
+- **CI hygiene across every workflow**: job `timeout-minutes` on verify (30), auto-resume (30), upstream watch (30), publisher (30) and the build resolver (10), plus a verify concurrency group so superseded pushes cancel their own check without ever losing a build dispatch. The verify syntax gate now also compiles `render_release_notes.py`, so a broken renderer can never ship silently.
+
+### Note
+- b10's app code is identical to b9 (no engine patches changed); the build exists to validate the now-real compile gate end-to-end and to ship the upgraded release page.
+
 ## [1.1.4] - 2026-12-13 (b9 is the first buildable v1.1.4; no v1.1.4 APK shipped before b9)
 
 ### Fixed

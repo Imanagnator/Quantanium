@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+"""Render the GitHub Release notes body for a finished Quantanium build.
+
+Used by .github/workflows/chromium-publish.yml. Reads the matching section of
+CHANGELOG.md so every release page carries the real, written release notes,
+states plainly which app package and signing key the build uses (and why a
+debug build is marked Pre-release), and prints the APK certificate SHA-256
+fingerprint so installs can be verified against docs/KEYSTORE_SETUP.md.
+
+Everything degrades gracefully: no CHANGELOG section, no keytool, or no APK
+all produce a note that is still complete, never a failed publish.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+
+
+def extract_changelog_section(changelog_path: str, version: str) -> str:
+    """Return the body of the '## [<version>]' section, or '' when absent."""
+    if not version or not os.path.isfile(changelog_path):
+        return ""
+    with open(changelog_path, encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    heading = re.compile(r"^##\s*\[" + re.escape(version) + r"\]")
+    start = None
+    for i, line in enumerate(lines):
+        if heading.match(line):
+            start = i
+            break
+    if start is None:
+        return ""
+    body: list[str] = []
+    for line in lines[start + 1 :]:
+        if re.match(r"^##\s*\[", line):
+            break
+        body.append(line)
+    text = "\n".join(body).strip("\n")
+    # Keep bullet lists verbatim but drop leading/trailing blank lines.
+    return text.strip() if text.strip() else ""
+
+
+def apk_cert_sha256(apk_path: str) -> str:
+    """SHA-256 certificate digest of the APK's signing key ('' when unknown)."""
+    import shutil as _sh
+
+    if not apk_path or not os.path.isfile(apk_path):
+        return ""
+    keytool = _sh.which("keytool")
+    if not keytool:
+        return ""
+    try:
+        proc = subprocess.run(
+            [keytool, "-printcert", "-jarfile", apk_path],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        for line in proc.stdout.splitlines():
+            m = re.match(r"\s*SHA256:\s*([0-9A-Fa-f:]{95})", line)
+            if m:
+                return m.group(1).replace(":", "").upper()
+    except Exception:
+        return ""
+    return ""
+
+
+def chunk_digest(digest: str) -> str:
+    """f69df813... -> 'f69df813250726beb5f621905e35c37f1ec5826749cb9d4e6857f5e4de430f2f' grouped."""
+    return " ".join(digest[i : i + 8] for i in range(0, len(digest), 8))
+
+
+def render(
+    *,
+    version: str,
+    build_code: str,
+    mode: str,
+    arch: str,
+    kind: str,
+    pin: str,
+    package: str,
+    sha: str,
+    run_id: str,
+    repo: str,
+    apk_path: str,
+    changelog_path: str,
+) -> str:
+    is_debug = mode == "debug"
+    title_anchor = f"Quantanium v{version} (build {build_code})"
+    notes: list[str] = []
+
+    notes.append(f"## {title_anchor} — what changed")
+    section = extract_changelog_section(changelog_path, version)
+    if section:
+        notes.append(section)
+    else:
+        notes.append(
+            f"No CHANGELOG.md section found for v{version}; "
+            "see the repository changelog for the full history."
+        )
+
+    def block(*lines: str) -> str:
+        """Join consecutive lines into one markdown block (tables/code fences)."""
+        return "\n".join(lines)
+
+    notes.append("## Build metadata")
+    notes.append(block(
+        "| Field | Value |",
+        "| --- | --- |",
+        f"| **Quantanium Version** | `{version}` (build {build_code}) |",
+        f"| **Chromium Engine** | `{pin}` |",
+        f"| **Package ID** | `{package}` |",
+        f"| **ABI / Format** | `{arch}` / `{kind}` |",
+        f"| **Signing** | {'debug keystore (public, committed) — Pre-release' if is_debug else 'private release keystore (GitHub secret) — Stable'} |",
+        f"| **SHA-256 (APK)** | `{sha}` |",
+        f"| **Build Run** | #{run_id} |",
+        "| **License & Attribution** | `GPL-3.0-only` — Copyright © 2026 **Tamal Mitra** (see `LICENSE`, `NOTICE`, `CREDITS.md`) |",
+    ))
+
+    notes.append("## Which app is this?")
+    if is_debug:
+        notes.append(block(
+            f"- This build is signed with the **public debug key** and installs as "
+            f"`{package}`. It updates in place over every debug build made since "
+            "2026-12-09 — no uninstall needed.",
+            "- **Why is this marked Pre-release?** Debug builds are developer "
+            "previews for testing new engine work before a stable signing key is "
+            "in place. GitHub shows them with an orange **Pre-release** badge so "
+            "they never overwrite the **Latest stable** slot; that is deliberate "
+            "and safe to install.",
+            "- The filename contains `debug` for the same reason — it names the "
+            "signing mode, not a broken or unfinished APK.",
+        ))
+    else:
+        notes.append(
+            f"- This build is signed with the **private release keystore** (stored "
+            f"only as GitHub Actions secrets) and installs as `{package}`. This is "
+            "the stable app package; treat its certificate fingerprint below as "
+            "the permanent identity of Quantanium."
+        )
+
+    digest = apk_cert_sha256(apk_path)
+    notes.append("## Verify your download")
+    verify_lines: list[str] = []
+    if sha:
+        verify_lines += [
+            "```bash",
+            f"sha256sum Quantanium-*.apk   # must print {sha}",
+            "```",
+        ]
+    if digest:
+        verify_lines.append(
+            f"Signing certificate SHA-256 (apksigner/keytool), grouped for reading:\n"
+            f"`{chunk_digest(digest)}`"
+        )
+    else:
+        verify_lines.append(
+            "The APK's signing certificate fingerprint is recorded in "
+            "`docs/KEYSTORE_SETUP.md`; verify with "
+            "`apksigner verify --print-certs Quantanium-*.apk`."
+        )
+    verify_lines.append(
+        "- Ignore any `quantanium-ckpt-*` files in the Actions tab — those are "
+        "internal build checkpoints, not downloads."
+    )
+    notes.append(block(*verify_lines))
+
+    notes.append(
+        f"_Full source: [github.com/{repo}](https://github.com/{repo}) — engine "
+        f"tree pinned at Chromium {pin}._"
+    )
+    return "\n\n".join(part for part in notes if part) + "\n"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--version", required=True)
+    parser.add_argument("--build", required=True)
+    parser.add_argument("--mode", required=True, choices=["debug", "release"])
+    parser.add_argument("--arch", required=True)
+    parser.add_argument("--kind", required=True)
+    parser.add_argument("--pin", required=True)
+    parser.add_argument("--package", required=True)
+    parser.add_argument("--sha", required=True)
+    parser.add_argument("--run-id", required=True)
+    parser.add_argument("--repo", required=True)
+    parser.add_argument("--apk", default="")
+    parser.add_argument("--changelog", default="CHANGELOG.md")
+    parser.add_argument("--out", required=True)
+    args = parser.parse_args()
+
+    body = render(
+        version=args.version,
+        build_code=args.build,
+        mode=args.mode,
+        arch=args.arch,
+        kind=args.kind,
+        pin=args.pin,
+        package=args.package,
+        sha=args.sha,
+        run_id=args.run_id,
+        repo=args.repo,
+        apk_path=args.apk,
+        changelog_path=args.changelog,
+    )
+    with open(args.out, "w", encoding="utf-8") as f:
+        f.write(body)
+    print(f"[release-notes] wrote {args.out} ({len(body)} chars)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

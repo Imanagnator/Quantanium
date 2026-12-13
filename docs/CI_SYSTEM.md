@@ -12,7 +12,7 @@ they fix, or they drift out of sync and become a second thing to maintain.
 | 3 | **Builder** (`chromium-build.yml`) | dispatcher above, `v*` tags, manual | 24-stage checkpointed build. Every stage saves a `quantanium-ckpt-*` artifact, so interruptions cost at most one stage. Publishes a GitHub Release on success. |
 | 4 | **Auto-Resume** (`chromium-auto-resume.yml`) | failed build / every 6 h | Resumes interrupted builds from the newest valid checkpoint (cap: 6 bot resumes per commit). Refuses to loop on deterministic compile errors. |
 | 5 | **Autopsy / CI Doctor** (`autopsy` job in `chromium-build.yml`) | any failed stage | Downloads failed job logs, matches them against the failure-pattern knowledge base (`engine/ci/failure_patterns.json`) and writes root cause + fix into the run summary and an `autopsy-report` artifact. |
-| 6 | **Publisher** (`chromium-publish.yml`) | successful build | Verifies checksums, attests build provenance, publishes the Release with clean Quantanium versioning (`vX.Y.Z-bN-r<run>-<mode>`). |
+| 6 | **Publisher** (`chromium-publish.yml`) | successful build | Verifies checksums, attests build provenance, publishes the Release with clean Quantanium versioning (`vX.Y.Z-bN-r<run>-<mode>`). Notes are rendered by `engine/tools/render_release_notes.py`: the matching CHANGELOG section, a plain explanation of the signing mode (and why debug builds are marked Pre-release), and the APK's certificate fingerprint. |
 | 7 | **Upstream Watch** (`chromium-upstream-watch.yml`) | daily | Tests the patch set against the newest engine stable and reports feasibility **before** anyone bumps the pin. |
 
 ## The failure-memory loop ("record working patterns and apply them")
@@ -48,6 +48,28 @@ v1.0.x → v1.1.x cycles are gated *before* ninja runs:
 
 Everything else that still fails mid-build is diagnosed by the Autopsy
 job instead of sitting as an unexplained red X.
+
+## Stable vs Pre-release: the two signing modes
+
+- **debug** (default): signed with the committed public debug key, package
+  `com.quantanium.browser.debug`. The Publisher marks it **Pre-release** so it
+  never takes the *Latest stable* slot — that badge is deliberate, not a
+  failure state.
+- **release**: requires the `UPLOAD_KEYSTORE_BASE64` / `STORE_PASSWORD` /
+  `KEY_PASSWORD` secrets (see `docs/KEYSTORE_SETUP.md`). Signed with the
+  private release keystore, package `com.quantanium.browser`, published as a
+  full release. Until the secrets exist, a release-mode build fast-fails at
+  Stage 01 with instructions instead of shipping an unsigned APK.
+
+## The compile gate's JDK rule
+
+Chromium's pinned JDK emits the stub interface jars at its own class-file
+version (pin 159 → major 69 → needs **javac 25+**). The stub manifest records
+`required_java_major`, `compile_check_java.py` refuses with an actionable
+error when the gate's javac is older, and the verify workflow installs JDK 25
+(`actions/setup-java@v4`) before running the gate. When a future engine pin
+needs a newer JDK, the gate prints the required version — bump the
+`java-version:` in `engine-verify.yml` then.
 
 ## Testing the whole crew locally
 
