@@ -283,6 +283,15 @@ DISK_STOP_FLAG="$CHROMIUM_ROOT/.tmp/disk_pause.flag"
 rm -f "$DISK_STOP_FLAG"
 NINJA_PID_FILE="$CHROMIUM_ROOT/.tmp/autoninja.pid"
 rm -f "$NINJA_PID_FILE"
+# A compile-ok.mark from a PREVIOUS attempt must never leak into this one.
+# diag/ lives inside the checkpoint tree, so a restored checkpoint carries the
+# mark of the last SUCCESSFUL compile; on a compile failure the stage action
+# copies diag/* into the build-error bundle and auto-resume then misreads the
+# deterministic compile error as a resumable packaging failure and restarts
+# forever (commit 7f32133 looped 3x on runs 49062836897/49065245708/49068386144
+# exactly this way). The mark is re-written further below ONLY after THIS
+# attempt's autoninja exits 0.
+rm -f "$DIAG_DIR/compile-ok.mark"
 PACK_RESERVE_MB="${QUANTANIUM_PACK_RESERVE_MB:-27000}"
 
 graceful_compile_stop() {

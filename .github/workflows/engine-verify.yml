@@ -134,8 +134,20 @@ jobs:
             if ! command -v zstd >/dev/null 2>&1; then
               sudo apt-get update -qq && sudo apt-get install -y -qq zstd
             fi
+            echo "[quantanium] REAL javac gate active against Chromium stubs (pin ${PIN})." | tee -a "$GITHUB_STEP_SUMMARY"
             python3 engine/tools/compile_check_java.py --stubs "$STUBS" --require-stubs
           else
+            # Never let a green verify masquerade as compile validation: without
+            # stubs the gate skips real javac entirely. Run 7f32133 shipped a
+            # green verify and still failed the multi-hour build 28 minutes in
+            # on a definite-assignment error a stub-less javac cannot see.
+            {
+              echo "## [quantanium] Java compile gate SKIPPED — no Chromium stubs for pin ${PIN} yet"
+              echo
+              echo "This green verify has **not** compile-checked Quantanium Java."
+              echo "Stubs are exported only by a successful engine build for the current pin."
+              echo "Until then a green check means *no missing imports*, not *compiles*."
+            } | tee -a "$GITHUB_STEP_SUMMARY"
             python3 engine/tools/compile_check_java.py
           fi
 

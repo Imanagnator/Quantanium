@@ -56,6 +56,15 @@
       "recorded_from": "class observed during v1.1.0/v1.1.1 debug cycles"
     },
     {
+      "id": "javac-variable-might-not-have-been-initialized",
+      "title": "Blank final field referenced inside its own initializer (self-reference)",
+      "match_regex": "error: variable (\\w+) might not have been initialized",
+      "root_cause": "A final field {m1} is read inside the lambda/anonymous class that initializes it. javac's definite-assignment rule forbids reading a blank final field before its assignment completes, so this is a 100% deterministic compile error: restarting the build can never fix it. Note: a stub-less javac preflight CANNOT catch this (the error only fires once the field's type resolves), which is why a green verify did not predict the red build.",
+      "fix": "Make the field non-final (the lambda then reads it at invocation time) or restructure so the self-reference goes through a local variable. Recorded case: QuantaniumBottomBar.mTabModelSelectorReadyObserver removed itself from a TabModelSelector supplier inside its own initializer lambda - fixed in v1.1.4 b9 by dropping final.",
+      "prevention": "Once Chromium Java stubs exist for the pin (exported by build.sh after the first successful build), engine-verify compiles all Quantanium Java with real javac and catches this in minutes. Until then, treat a green verify as 'no missing imports', not 'compiles'.",
+      "recorded_from": "runs 49058282063, 49060820808, 49062836897, 49065245708 (QuantaniumBottomBar.java:233)"
+    },
+    {
       "id": "release-secrets-missing",
       "title": "Release build attempted without keystore secrets",
       "match_regex": "##\\[error\\]\\s*Release build requires UPLOAD_KEYSTORE_BASE64",

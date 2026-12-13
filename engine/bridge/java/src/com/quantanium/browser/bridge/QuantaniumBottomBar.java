@@ -86,7 +86,13 @@ public final class QuantaniumBottomBar
   private final Callback<Boolean> mOmniboxFocusObserver;
   private final Callback<Integer> mTabCountObserver;
   private final Callback<TabModel> mCurrentTabModelObserver;
-  private final Callback<TabModelSelector> mTabModelSelectorReadyObserver;
+  // Not final on purpose: the callback below removes itself from the supplier
+  // inside its own initializer lambda. Reading a blank FINAL field there is a
+  // definite-assignment violation javac rejects every single time
+  // ("variable mTabModelSelectorReadyObserver might not have been initialized"
+  // - runs 49058282063/49060820808/49062836897/49065245708), and no restart
+  // can ever fix it. A non-final field is read at invocation time instead.
+  private Callback<TabModelSelector> mTabModelSelectorReadyObserver;
 
   private @Nullable LayoutStateProvider mLayoutStateProvider;
   private @Nullable TabModelSelector mTabModelSelector;

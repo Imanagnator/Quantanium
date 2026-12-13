@@ -3,6 +3,19 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.1.4] - 2026-12-13 (b9 is the first buildable v1.1.4; no v1.1.4 APK shipped before b9)
+
+### Fixed
+- **The bots were restarting a failure no restart can fix — root cause found and fixed (b8 loops)**: commits `09d098b` (b7) and `7f32133` (b8) failed identically ~28 minutes into Stage 01 with `QuantaniumBottomBar.java:233: error: variable mTabModelSelectorReadyObserver might not have been initialized` — a Java definite-assignment violation. The callback assigned to the field referenced the field itself inside its own initializer lambda, which javac rejects for a blank `final` field on every compile, deterministically (runs `49058282063`, `49060820808`, `49062836897`, `49065245708`). The field is no longer `final`, so the self-removal lambda reads it at invocation time; semantics are unchanged. Verified locally with real javac 21: the old pattern fails with the exact CI error, the fixed pattern compiles clean.
+- **Why the Auto-Resume bot kept restarting it (the real waste)**: the bot's deterministic-error guard classifies a failure as "compile error, do not resume" only when the `build-error` bundle lacks `compile-ok.mark`. But that mark lives in `diag/`, which rides inside the 19 GB checkpoint tree — so the restored checkpoint still carried the mark from the last *successful* build (v1.1.3), and every failed run copied that stale mark into its failure bundle. The bot then misread a deterministic compile error as a resumable packaging failure and re-dispatched, burning ~25–35 minutes of runner time per loop. `engine/build.sh` now deletes any stale `compile-ok.mark` before compiling, so the mark can only exist if *this* attempt's compile exited 0 — restoring the guard's meaning exactly as documented in its v1.1.0 comment.
+- **Why verify was green while the build was red**: the verify workflow's javac gate (`compile_check_java.py`) silently skipped — no Chromium stub archive exists for pin 159.0.8154.58 yet, because stubs are exported only after a *successful* build for a pin, and the export step itself is new in v1.1.4. A stub-less javac provably cannot catch definite-assignment errors (the error only fires once the field's type resolves — tested locally). The skip is no longer silent: verify now prints a prominent "Java compile gate SKIPPED" warning into the run summary whenever stubs are missing, so a green check is never mistaken for compile validation. The first successful v1.1.4 build will export the stubs and turn the gate into real javac for every later push.
+
+### Added
+- **Failure-memory entry `javac-variable-might-not-have-been-initialized`** in `engine/ci/failure_patterns.json` (11th recorded pattern, from the four real b7/b8 runs). Regression-tested: CI Doctor now diagnoses the actual Stage 01 log of run `49065245708`, naming the self-reference, the exact fix, and the restart-futility warning in the autopsy summary.
+
+### Note
+- The bottom bar itself is unchanged in b9 relative to b8's intent (native hosting via Chromium's `BottomControlsCoordinator`, real toolbar icons, `TabSwitcherDrawable`, Chromium theming — patch 0021). Only the compile error, the restart loop, and the gate honesty issues above were fixed. b9 is the first v1.1.4 code that can actually produce an APK.
+
 ## [1.1.3] - 2026-12-12
 
 ### Fixed
