@@ -83,11 +83,16 @@ jobs:
           rc=$?
           set -e
           all_clean=$(python3 -c "import json; print(str(json.load(open('/tmp/patch-report.json'))['all_clean']).lower())")
+          fetch_ok=$(python3 -c "import json; print(str(json.load(open('/tmp/patch-report.json')).get('fetch_ok', True)).lower())")
           echo "all_clean=$all_clean" >> "$GITHUB_OUTPUT"
+          echo "fetch_ok=$fetch_ok" >> "$GITHUB_OUTPUT"
           cat /tmp/patch-report.json
+          if [ "$rc" = "3" ]; then
+            echo "[quantanium] upstream files unfetchable for ${{ steps.upstream.outputs.latest }}; patch compatibility NOT evaluated - skipping the upgrade decision this cycle (next watch run retries automatically)." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Create upgrade PR & trigger automated build when clean
-        if: steps.upstream.outputs.changed == 'true'
+        if: steps.upstream.outputs.changed == 'true' && steps.check.outputs.fetch_ok == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -137,6 +142,10 @@ jobs:
           import json, sys
           pinned, latest, all_clean = sys.argv[1], sys.argv[2], sys.argv[3]
           rep = json.load(open('/tmp/patch-report.json'))
+          if not rep.get('fetch_ok', True):
+              print(f"Upstream {latest} could not be evaluated: {len(rep.get('fetch_errors', []))} file(s) unfetchable.")
+              print("\nNo upgrade PR was created; the next watch cycle retries automatically.")
+              sys.exit(0)
           print("Automated Chromium Android Stable release detected.\n")
           print(f"- **Current pin:** `{pinned}`")
           print(f"- **Upstream release:** `{latest}`")

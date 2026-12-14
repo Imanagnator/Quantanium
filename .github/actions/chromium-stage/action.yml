@@ -538,6 +538,10 @@ runs:
           echo "=== badging.txt ==="
           cat "$CKPT_ROOT/diag/badging.txt"
         fi
+        if [ -f "$CKPT_ROOT/diag/ensure-drift.txt" ]; then
+          echo "=== ensure-drift.txt (what drifted in the build tree between stages) ==="
+          cat "$CKPT_ROOT/diag/ensure-drift.txt"
+        fi
         if [ -f "$CKPT_ROOT/diag/cert.txt" ]; then
           echo "=== cert.txt ==="
           cat "$CKPT_ROOT/diag/cert.txt"

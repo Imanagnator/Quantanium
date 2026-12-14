@@ -73,6 +73,7 @@ def main() -> int:
     paths = collect_paths(patches)
     work = tempfile.mkdtemp(prefix='quantanium-patch-check-')
     results = []
+    fetch_errors = []
     all_clean = True
 
     try:
@@ -80,10 +81,34 @@ def main() -> int:
             url = f'https://chromium.googlesource.com/chromium/src/+/refs/tags/{args.version}/{rel}?format=TEXT'
             dst = os.path.join(work, rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            data = fetch_with_retry(url)
+            try:
+                data = fetch_with_retry(url)
+            except Exception as e:  # noqa: BLE001
+                # A missing or unfetchable upstream file must not crash the
+                # checker: record it, keep the report complete, and let the
+                # workflow decide. Run 49175011280 died exactly here with a
+                # raw traceback and no report on disk.
+                fetch_errors.append({'path': rel, 'error': str(e)[:300]})
+                print(f"[FETCH-FAIL] {rel}: {e}")
+                continue
             with open(dst, 'wb') as f:
                 f.write(data)
             time.sleep(0.15)
+
+        if fetch_errors:
+            report = {
+                'version': args.version,
+                'all_clean': False,
+                'fetch_ok': False,
+                'fetch_errors': fetch_errors,
+                'results': [],
+            }
+            if args.json_out:
+                with open(args.json_out, 'w', encoding='utf-8') as f:
+                    json.dump(report, f, indent=2)
+            print(f"[quantanium] {len(fetch_errors)} upstream file(s) could not "
+                  "be fetched; patch compatibility NOT evaluated this cycle")
+            return 3
 
         env = dict(os.environ)
         env.update({
@@ -116,7 +141,8 @@ def main() -> int:
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
-    report = {'version': args.version, 'all_clean': all_clean, 'results': results}
+    report = {'version': args.version, 'all_clean': all_clean,
+              'fetch_ok': True, 'fetch_errors': [], 'results': results}
     if args.json_out:
         with open(args.json_out, 'w', encoding='utf-8') as f:
             json.dump(report, f, indent=2)

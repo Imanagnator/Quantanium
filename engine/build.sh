@@ -278,12 +278,26 @@ else
             --src "$SRC_DIR" --cache "$CACHE_DIR" "$SCRIPT_DIR/patches"
     else
         # Checkpoints pack only src/ (see pack-checkpoint.sh), so a restored
-        # tree has no pristine snapshot cache. Patch state is guaranteed
+        # tree may have no pristine snapshot cache. Patch state is guaranteed
         # idempotently instead: every already-applied patch reverse-checks
         # clean, and anything new (e.g. a lint-suppression patch added after
         # the failure this run resumes from) forward-applies onto the tree.
+        #
+        # Since run 49149354497 the restored tree can also have DRIFTED away
+        # from base+patches during a previous stage's compile (observed as
+        # 0015 being "neither already applied nor applicable" within seconds
+        # of every resume, five runs in a row). ensure is therefore repair-
+        # capable: drifted paths are rebuilt from pristine content (snapshot
+        # cache, the pinned upstream tag on Googlesource, or a GNU-patch
+        # fuzz peel for text), the discarded drift is captured under diag/
+        # for postmortem, and a successful run seeds the pristine cache for
+        # future resumes.
         python3 "$SCRIPT_DIR/refresh.py" ensure \
-            --src "$SRC_DIR" "$SCRIPT_DIR/patches"
+            --src "$SRC_DIR" \
+            --cache "$CACHE_DIR" \
+            --diag-dir "$CHROMIUM_ROOT/diag" \
+            --upstream-tag "$(cat "$SCRIPT_DIR/chromium.pin")" \
+            "$SCRIPT_DIR/patches"
     fi
     stamp_quantanium_build_tag
     if write_gn_args || [ ! -f "$SRC_DIR/out/Default/build.ninja" ]; then
