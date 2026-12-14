@@ -22,6 +22,7 @@ import org.chromium.base.supplier.OneshotSupplier;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.ActivityTabProvider;
+import org.chromium.chrome.browser.incognito.IncognitoUtils;
 import org.chromium.chrome.browser.browser_controls.BottomControlsStacker.LayerScrollBehavior;
 import org.chromium.chrome.browser.layouts.LayoutStateProvider;
 import org.chromium.chrome.browser.layouts.LayoutType;
@@ -30,6 +31,8 @@ import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabObserver;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+import com.quantanium.browser.bridge.readaloud.QuantaniumHub;
+import org.chromium.chrome.browser.profile.Profile;
 import org.chromium.chrome.browser.theme.ThemeColorProvider;
 import org.chromium.chrome.browser.toolbar.R;
 import org.chromium.chrome.browser.toolbar.ToolbarTabController;
@@ -37,7 +40,6 @@ import org.chromium.chrome.browser.toolbar.bottom.BottomControlsContentDelegate;
 import org.chromium.chrome.browser.toolbar.bottom.BottomControlsCoordinator.BottomControlsVisibilityController;
 import org.chromium.chrome.browser.ui.android.bars_common.TabSwitcherDrawable;
 import org.chromium.chrome.browser.ui.appmenu.AppMenuCoordinator;
-import org.chromium.chrome.browser.ui.appmenu.AppMenuHandler;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 import org.chromium.components.browser_ui.styles.ChromeColors;
 import org.chromium.components.browser_ui.widget.gesture.BackPressHandler.BackPressResult;
@@ -73,11 +75,12 @@ public final class QuantaniumBottomBar
   private final Runnable mOpenTabSwitcherHandler;
 
   private final LinearLayout mBar;
-  private final ChromeImageButton mBackButton;
-  private final ChromeImageButton mForwardButton;
   private final ChromeImageButton mHomeButton;
+  private final ChromeImageButton mLogoButton;
+  private final ChromeImageButton mIncognitoButton;
   private final ChromeImageButton mTabsButton;
-  private final ChromeImageButton mMenuButton;
+  private final ChromeImageButton mNewTabButton;
+  private final QuantaniumPlusDrawable mPlusDrawable;
   private final TabSwitcherDrawable mTabSwitcherDrawable;
 
   private final CallbackController mCallbackController = new CallbackController();
@@ -108,9 +111,6 @@ public final class QuantaniumBottomBar
   private boolean mIsOmniboxFocused;
   private boolean mIsIncognito;
   private int mTabCount = 1;
-  private boolean mLastCanGoBack;
-  private boolean mLastCanGoForward;
-  private boolean mHasNavStateSynced;
   private boolean mDestroyed;
 
   public QuantaniumBottomBar(
@@ -140,27 +140,26 @@ public final class QuantaniumBottomBar
     mBar.setGravity(Gravity.CENTER_VERTICAL);
     mBar.setBaselineAligned(false);
 
-    mBackButton =
-        createIconButton(
-            activity,
-            R.drawable.btn_back,
-            activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_back));
-    mForwardButton =
-        createIconButton(
-            activity,
-            R.drawable.btn_forward,
-            activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_forward));
     mHomeButton =
         createIconButton(
             activity,
             R.drawable.ic_home_24dp,
             activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_home));
-    mTabsButton = createIconButton(activity, 0, "");
-    mMenuButton =
+    mLogoButton = createIconButton(activity, R.drawable.chrome_logo_24dp, "Quantanium");
+    mIncognitoButton =
         createIconButton(
             activity,
-            R.drawable.ic_more_vert_24dp,
-            activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_menu));
+            R.drawable.ic_incognito,
+            activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_new_incognito_tab));
+    mTabsButton = createIconButton(activity, 0, "");
+    mNewTabButton = createIconButton(activity, 0, "");
+    mPlusDrawable = new QuantaniumPlusDrawable();
+    mNewTabButton.setImageDrawable(mPlusDrawable);
+    mNewTabButton.setContentDescription(
+        activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_new_tab));
+    TooltipCompat.setTooltipText(
+        mNewTabButton,
+        activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_new_tab));
 
     mTabSwitcherDrawable =
         TabSwitcherDrawable.createTabSwitcherDrawable(
@@ -169,30 +168,24 @@ public final class QuantaniumBottomBar
             TabSwitcherDrawable.TabSwitcherDrawableLocation.TAB_TOOLBAR);
     mTabsButton.setImageDrawable(mTabSwitcherDrawable);
 
-    mBar.addView(mBackButton, stretchParams());
-    mBar.addView(mForwardButton, stretchParams());
+    // The Quantanium design: Home, the Quantanium logo (this hub), a direct
+    // incognito option, the tab switcher with its live count, and new tab.
     mBar.addView(mHomeButton, stretchParams());
+    mBar.addView(mLogoButton, stretchParams());
+    mBar.addView(mIncognitoButton, stretchParams());
     mBar.addView(mTabsButton, stretchParams());
-    mBar.addView(mMenuButton, stretchParams());
+    mBar.addView(mNewTabButton, stretchParams());
 
     ViewGroup.LayoutParams slotLp =
         new ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
     mContainer.addView(mBar, slotLp);
 
-    mBackButton.setOnClickListener(
-        v -> {
-          mToolbarTabController.back();
-          updateNavigationState(activityTabProvider.get());
-        });
-    mForwardButton.setOnClickListener(
-        v -> {
-          mToolbarTabController.forward();
-          updateNavigationState(activityTabProvider.get());
-        });
     mHomeButton.setOnClickListener(v -> mToolbarTabController.openHomepage());
+    mLogoButton.setOnClickListener(v -> QuantaniumHub.show(mActivity));
+    mIncognitoButton.setOnClickListener(v -> openIncognitoTab());
     mTabsButton.setOnClickListener(v -> mOpenTabSwitcherHandler.run());
-    mMenuButton.setOnClickListener(v -> openAppMenu());
+    mNewTabButton.setOnClickListener(v -> openNewTab(false));
 
     mBrandedColorScheme = themeColorProvider.getBrandedColorScheme();
     mIsIncognito = mBrandedColorScheme == BrandedColorScheme.INCOGNITO;
@@ -467,16 +460,6 @@ public final class QuantaniumBottomBar
     if (active == null && mTabModelSelector != null) {
       active = mTabModelSelector.getCurrentTab();
     }
-    boolean canBack = active != null && active.canGoBack();
-    boolean canForward = active != null && active.canGoForward();
-    if (mHasNavStateSynced && canBack == mLastCanGoBack && canForward == mLastCanGoForward) {
-      return;
-    }
-    mHasNavStateSynced = true;
-    mLastCanGoBack = canBack;
-    mLastCanGoForward = canForward;
-    mBackButton.setEnabled(canBack);
-    mForwardButton.setEnabled(canForward);
     notifyModelTokenChanged();
   }
 
@@ -491,12 +474,13 @@ public final class QuantaniumBottomBar
             : R.drawable.default_icon_background;
 
     for (ChromeImageButton button :
-        new ChromeImageButton[] {mBackButton, mForwardButton, mHomeButton, mMenuButton}) {
+        new ChromeImageButton[] {mHomeButton, mLogoButton, mIncognitoButton, mNewTabButton}) {
       ImageViewCompat.setImageTintList(button, tint);
       button.setBackgroundResource(bgRes);
     }
 
     mTabsButton.setBackgroundResource(bgRes);
+    mPlusDrawable.setTintListFromBar(tint);
     mTabSwitcherDrawable.setTint(tint);
     mTabSwitcherDrawable.setNotificationBackground(brandedColorScheme);
   }
@@ -522,15 +506,27 @@ public final class QuantaniumBottomBar
     notifyModelTokenChanged();
   }
 
-  private void openAppMenu() {
-    AppMenuCoordinator coordinator = mAppMenuCoordinatorSupplier.get();
-    if (coordinator != null) {
-      AppMenuHandler handler = coordinator.getAppMenuHandler();
-      if (handler != null && handler.showAppMenu(mMenuButton, false, true)) {
+  /**
+   * Opens a fresh tab in the requested model. Incognito availability is
+   * checked through Chromium's own gate; when the user disabled incognito the
+   * button falls back to a regular new tab so it never dead-ends.
+   */
+  private void openIncognitoTab() {
+    TabModelSelector selector = mTabModelSelector;
+    if (selector != null) {
+      Profile profile = selector.getModel(false).getProfile();
+      if (profile != null && !IncognitoUtils.isIncognitoModeEnabled(profile)) {
+        // Incognito is disabled (profile gate): fall back to a normal tab so
+        // the control never dead-ends.
+        openNewTab(false);
         return;
       }
     }
-    Quantanium.core().showAppMenu();
+    openNewTab(true);
+  }
+
+  private void openNewTab(boolean incognito) {
+    Quantanium.core().tabs().openNew("chrome://newtab", incognito);
   }
 
   private void notifyModelTokenChanged() {

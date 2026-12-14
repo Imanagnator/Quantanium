@@ -1,0 +1,39 @@
+From e8d786e64a69fa6cac9c8f9f5eaeddd57db04ec9 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Mon, 14 Dec 2026 21:46:14 +0000
+Subject: [PATCH] Route Listen-to-this-page through Quantanium's Microsoft
+ voices
+
+Chromium's ReadAloud speaks through Google's dp.a.google.com endpoints
+with API-key auth, which unbranded builds cannot satisfy - the menu item
+was compiled in but always failed on device. The menu branch now starts
+Quantanium's own Edge-TTS engine first (natural male/female voices
+downloaded at first setup, more voices downloadable from the catalog,
+media notification + MediaSession controls) and falls back to the
+upstream flow only when the Quantanium engine cannot start.
+---
+ .../org/chromium/chrome/browser/app/ChromeActivity.java   | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java b/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
+index 9ff37ae..69f1ffe 100644
+--- a/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
++++ b/chrome/android/java/src/org/chromium/chrome/browser/app/ChromeActivity.java
+@@ -3416,6 +3416,14 @@ public abstract class ChromeActivity extends AsyncInitializationActivity
+ 
+         if (id == R.id.readaloud_menu_id) {
+             RecordUserAction.record("MobileMenuReadAloud");
++            // Quantanium: "Listen to this page" runs on Microsoft's free
++            // neural voices (Edge read-aloud service) with on-device voice
++            // management; Chromium's own Google-backed flow stays as the
++            // fallback when the Quantanium engine cannot start.
++            if (com.quantanium.browser.bridge.readaloud.QuantaniumReadAloud.startForTab(
++                    this, currentTab)) {
++                return true;
++            }
+             doReadCurrentTabAloud(currentTab);
+             return true;
+         }
+-- 
+2.47.3
+

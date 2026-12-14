@@ -3,6 +3,32 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.1.7] - 2026-12-15 (b16 — Read Aloud on Microsoft neural voices, page translation restored, touch-to-search + field trials ON, Quantanium toolbar design)
+
+### Added
+- **"Listen to this page" now actually works — rebuilt on Microsoft's free neural Read Aloud service** (patches `0029`, `0030` + the new `com.quantanium.browser.bridge.readaloud` package in `engine/bridge`):
+  - Chromium's own ReadAloud speaks through Google's `dp.a.google.com` endpoints with API-key auth that unbranded builds cannot satisfy; the menu item was compiled in but always failed on device (the b15 audit's "Failed" device test). The `readaloud_menu_id` branch in `ChromeActivity` now starts Quantanium's engine first and keeps the upstream flow as fallback only.
+  - The engine implements Microsoft Edge's read-aloud websocket protocol from scratch in pure Java (no dependencies): TLS socket, RFC 6455 framing, `Sec-MS-GEC` v2 DRM token (custom SHA-256 init/schedule + CS64 checksum, transcribed 1:1 from the reference client and verified byte-identical for 9 probe timestamps), `speech.config` + SSML frames, MP3 streaming with turn.end handling. Verified live end-to-end against the real service from the shipping Java code: catalog fetch (315 voices) plus synthesis for `en-US-EmmaMultilingualNeural`, `en-US-GuyNeural` and `hi-IN-MadhurNeural` all returned valid MP3.
+  - **Voices**: on first browser setup a female (`en-US-EmmaMultilingualNeural`) and a male (`en-US-GuyNeural`) voice are registered automatically; the Quantanium hub's voice manager downloads any further voice from the live Microsoft catalog (persisted in SharedPreferences, survives updates).
+  - **Playback**: sentence-chunked synthesis (one chunk kept ready ahead), sequential `MediaPlayer` playback, foreground service (`mediaPlayback` type, registered in the manifest by patch `0029`) with a media notification (prev / play-pause / next / stop) and a platform `MediaSession`, so wired headset buttons and background playback work. Page text is extracted through the renderer; audio focus and cleanup are handled.
+
+### Fixed
+- **Page translation works again** (patch `0025`): the b15 audit marked translation "likely works" — the device test said otherwise, and the root cause is Google-side: the `translate-pa.googleapis.com` backend the modern translate_http library calls now returns **403 for every unauthenticated request**, so page translation was dead on every unbranded Chromium build (Chrome proper works only because Google ships its own embedded key). The fix drives the still-open, keyless `translate.googleapis.com/translate_a/t?client=chrome` endpoint directly from the embedded `translate.js` (IDR_TRANSLATE_JS) — verified live: POST works, CORS is `*`, `format=html` preserves inline markup, element counts survive batching, `sl=auto` returns the detected language. Chromium's translate UI, language detection, preferences and revert flow are untouched; the public `cr.googleTranslate` surface is unchanged.
+- **Touch-to-search (Contextual Search) is compiled in again**: `engine/args.gn` now sets `build_contextual_search = true` (was `false`), restoring long-press search cards; the feature uses public Google Search and needs no API keys.
+- **Chromium's public field-trial experiments are active**: `disable_fieldtrial_testing_config = false` (was `true`), so the browser tracks upstream candidate behavior instead of frozen compiled-in defaults. The two bottom-bar experiments that could hide the three-dot menu or move the back button into the omnibox are pinned deterministically by patch `0028`.
+
+### Changed
+- **Quantanium toolbar design** (patches `0026`, `0027`, `0028` + rewritten `QuantaniumBottomBar`):
+  - Top toolbar: **back** left of the omnibox (deterministic placement, immune to bottom-bar experiments) and **forward** right of it (the phone layout gains the `forward_button` view that `ToolbarManager` already wires — click, long-press history popup, tint and ripple all come for free), three-dot Chromium menu untouched on the right.
+  - Bottom bar rebuilt to the design sketch: **Home · Quantanium logo · incognito · tab switcher (live count) · new tab**. The **Quantanium logo opens the Quantanium hub** — the browser's own special-functions panel (Read Aloud controls, voice picker, voice downloads, extension installer, `chrome://extensions`, settings, About) — while the three-dot menu keeps serving Chromium settings. The incognito control opens a real incognito tab through the incognito gate and falls back to a normal tab when incognito is disabled.
+  - The plus glyph is drawn in code (`QuantaniumPlusDrawable`, tint-aware) so no new resources are needed.
+
+### Validation
+- Full patch stack `0001`–`0030` applies cleanly with `git am -3` against pristine `159.0.8154.58` sources (all 93 touched upstream files fetched and stacked — including the `toolbar_phone.xml`/`ToolbarPhone.java` interactions with patch `0010`).
+- The Java DRM token generator verified byte-identical to the reference implementation for 9 probe timestamps; the Java websocket client verified against the live service (catalog + three voices, MP3 magic checked).
+- Local compile checks with a real Java compiler for the DRM and the client; the remaining Android-dependent files go through CI's cached javac gate before the full build.
+
+---
 ## [1.1.6] - 2026-12-14 (b15 — separate Quantanium 1.1.6 app version from Chromium 159 engine version)
 
 ### Fixed

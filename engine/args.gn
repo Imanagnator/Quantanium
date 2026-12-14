@@ -27,7 +27,10 @@ v8_symbol_level = 0
 chrome_pgo_phase = 2
 use_siso = true
 
-disable_fieldtrial_testing_config = true
+# Field-trial testing config ON: activates Chromium’s public experiment
+# features for non-Google builds so Quantanium tracks upstream candidate
+# behavior instead of frozen compiled-in defaults (user decision, 2026-12-14).
+disable_fieldtrial_testing_config = false
 enable_reporting = false
 use_mlkit_for_aicore = false
 
@@ -39,6 +42,8 @@ enable_arcore = false
 enable_openxr = false
 enable_cardboard = false
 enable_remoting = false
-build_contextual_search = false
+# Touch-to-search ON: long-press contextual search cards use public Google
+# Search and need no API keys (user decision, 2026-12-14).
+build_contextual_search = true
 rtc_build_examples = false
 use_errorprone_java_compiler = false

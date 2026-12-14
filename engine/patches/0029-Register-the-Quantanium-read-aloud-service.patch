@@ -1,0 +1,33 @@
+From 27501be5d5e3ca9445735de9a185c7966f6fc4a6 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Mon, 14 Dec 2026 21:46:14 +0000
+Subject: [PATCH] Register the Quantanium read-aloud service
+
+Quantanium's Listen-to-this-page playback runs in a foreground service
+with type mediaPlayback so reading continues with the screen off and the
+notification's play/pause/next/stop controls work from anywhere. The
+manifest already declares the FOREGROUND_SERVICE_MEDIA_PLAYBACK
+permission for Chromium's own media services; this registers the
+Quantanium service next to them. The service class itself ships in
+chrome_java through quantanium_bridge_java_sources.
+---
+ chrome/android/java/AndroidManifest.xml | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/chrome/android/java/AndroidManifest.xml b/chrome/android/java/AndroidManifest.xml
+index 6b86cc1..7cfb92a 100644
+--- a/chrome/android/java/AndroidManifest.xml
++++ b/chrome/android/java/AndroidManifest.xml
+@@ -1259,6 +1259,9 @@ by a child template that "extends" this file.
+         <service android:name="org.chromium.chrome.browser.GracefulShutdownService"
+             android:foregroundServiceType="shortService|dataSync"
+             android:exported="false"/>
++        <service android:name="com.quantanium.browser.bridge.readaloud.QuantaniumReadAloudService"
++            android:foregroundServiceType="mediaPlayback" android:exported="false"/>
++
+         <service android:name="org.chromium.chrome.browser.media.ui.ChromeMediaNotificationControllerServices$PlaybackListenerService"
+             android:foregroundServiceType="mediaPlayback" android:exported="false">
+             <intent-filter>
+-- 
+2.47.3
+

@@ -1,0 +1,69 @@
+From a28caf06d88c66649e3c8dfaecae08521635972c Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Mon, 14 Dec 2026 21:46:14 +0000
+Subject: [PATCH] Wire the phone forward button and pin back-button placement
+
+Three surgical changes in ToolbarPhone: the (upstream-supplied)
+ForwardButtonCoordinator is stored on the phone toolbar and given space +
+enabled-state updates from updateButtonVisibility(), so the forward button
+added by the layout patch is fully driven (click, long-press history
+popup, tint, ripple); shouldShowBackButtonOutside() drops the
+toolbar-refactor gate so the back button deterministically sits left of
+the omnibox regardless of bottom-bar experiments; and the home/back
+mutual-exclusion invariant is untouched (Quantanium patch 0019 already
+retired the top home button).
+---
+ .../chrome/browser/toolbar/top/ToolbarPhone.java | 16 ++++++++++++++--
+ 1 file changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarPhone.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarPhone.java
+index 5c44a56..3abe38c 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarPhone.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/top/ToolbarPhone.java
+@@ -170,6 +170,7 @@ public class ToolbarPhone extends ToolbarLayout
+     private ImageView mHomeButton;
+     private View mToolbarBackButton;
+     private @Nullable BackButtonCoordinator mBackButtonCoordinator;
++    private @Nullable ForwardButtonCoordinator mForwardButtonCoordinator;
+ 
+     @ViewDebug.ExportedProperty(category = "chrome")
+     protected int mTabSwitcherState;
+@@ -454,6 +455,7 @@ public class ToolbarPhone extends ToolbarLayout
+         mUserEducationHelper = userEducationHelper;
+         mTrackerSupplier = trackerSupplier;
+         mBackButtonCoordinator = backButtonCoordinator;
++        mForwardButtonCoordinator = forwardButtonCoordinator;
+         mUseAdjustedTintColorForNtp =
+                 NtpCustomizationUtils.shouldAdjustIconTintForNtp(windowAndroid, /* isLff= */ false);
+ 
+@@ -2131,6 +2133,14 @@ public class ToolbarPhone extends ToolbarLayout
+             mBackButtonCoordinator.setVisibility(showBackButtonOutside);
+         }
+ 
++        if (mForwardButtonCoordinator != null) {
++            // Quantanium: the forward button lives in the top toolbar's
++            // right-hand button group on phones as well; its enabled state
++            // follows the tab's forward history exactly like on tablet.
++            mForwardButtonCoordinator.setHasSpaceToShow(true);
++            mForwardButtonCoordinator.updateEnabled();
++        }
++
+         updateMenuButtonVisibility();
+ 
+         var tabSwitcherButtonCoordinator = getTabSwitcherButtonCoordinator();
+@@ -2140,8 +2150,10 @@ public class ToolbarPhone extends ToolbarLayout
+     }
+ 
+     private boolean shouldShowBackButtonOutside() {
+-        return mIsToolbarUiRefactorEnabled
+-                && !ToolbarVariationUtils.shouldBackButtonBeInOmnibox()
++        // Quantanium: the back button always sits left of the omnibox on
++        // phones; the toolbar-refactor gate and the bottom-bar experiments
++        // must not hide it.
++        return !ToolbarVariationUtils.shouldBackButtonBeInOmnibox()
+                 && !isLocationBarShownInNtp()
+                 && !urlHasFocus();
+     }
+-- 
+2.47.3
+

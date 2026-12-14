@@ -1,0 +1,40 @@
+From c8961d5ed21f061847a290ded28e887f72083993 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Mon, 14 Dec 2026 21:48:11 +0000
+Subject: [PATCH] Add the forward button to the phone toolbar layout
+
+ToolbarManager already constructs a ForwardButtonCoordinator whenever
+R.id.forward_button exists in the inflated toolbar (the tablet layout has
+it; the phone layout did not), and the omnibox width calculation already
+accounts for the measured width of the right-hand toolbar_buttons
+container. Adding the view to the phone layout therefore lights the
+button up with zero positioning code: it sits between the omnibox and the
+tab-switcher/menu group exactly like the Quantanium toolbar design, and
+ToolbarPhone's own focus/visibility handling hides it with the rest of
+the container while the URL bar is focused.
+---
+ .../ui/android/toolbar/java/res/layout/toolbar_phone.xml  | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/chrome/browser/ui/android/toolbar/java/res/layout/toolbar_phone.xml b/chrome/browser/ui/android/toolbar/java/res/layout/toolbar_phone.xml
+index 85404b6..a2810e0 100644
+--- a/chrome/browser/ui/android/toolbar/java/res/layout/toolbar_phone.xml
++++ b/chrome/browser/ui/android/toolbar/java/res/layout/toolbar_phone.xml
+@@ -81,6 +81,14 @@ found in the LICENSE file.
+             android:layout_height="?attr/toolbarButtonHeight"
+             android:layout_marginVertical="?attr/toolbarButtonMarginVertical"/>
+ 
++        <org.chromium.ui.widget.ChromeImageButton
++            android:id="@+id/forward_button"
++            style="@style/ToolbarHoverableButton"
++            android:src="@drawable/btn_forward"
++            android:contentDescription="@string/accessibility_toolbar_btn_forward"
++            android:tooltipText="@string/accessibility_toolbar_btn_forward"
++            app:tint="@color/default_icon_color_tint_list" />
++
+         <org.chromium.chrome.browser.toolbar.top.ToggleTabStackButton
+             android:id="@+id/tab_switcher_button"
+             style="@style/ToolbarHoverableButton"
+-- 
+2.47.3
+

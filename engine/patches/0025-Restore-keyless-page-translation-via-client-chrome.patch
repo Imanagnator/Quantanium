@@ -1,0 +1,451 @@
+From f890096ccbf95324c1d06206a865fddabfe37800 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Mon, 14 Dec 2026 21:46:14 +0000
+Subject: [PATCH] Restore page translation through the keyless chrome client
+ endpoint
+
+Google's translate-pa backend started rejecting unauthenticated requests
+(HTTP 403), which silently killed page translation on every unbranded
+Chromium build - Chromium's own UI flow completes, but the served
+translate_http library gets 403 from translate-pa.googleapis.com/v1/web.
+
+The embedded translate.js (IDR_TRANSLATE_JS) is the control point Chromium
+injects into every translated page, so this patch drives the still-open,
+keyless https://translate.googleapis.com/translate_a/t?client=chrome
+endpoint directly from it (verified live: POST works, CORS is '*', HTML
+mode preserves inline markup, element counts survive batching, sl=auto
+returns the detected language).
+
+The public cr.googleTranslate surface (translate/revert/finished/
+errorCode/sourceLang/libReady) is unchanged, so TranslateAgent and
+Chromium's whole translate UI, prefs and revert flow keep working. The
+Google library is kept as a no-op fallback and a failed library init no
+longer blocks the flow.
+---
+ .../core/browser/resources/translate.js       | 352 +++++++++++++++++-
+ 1 file changed, 345 insertions(+), 7 deletions(-)
+
+diff --git a/components/translate/core/browser/resources/translate.js b/components/translate/core/browser/resources/translate.js
+index 71381ea..f600fbb 100644
+--- a/components/translate/core/browser/resources/translate.js
++++ b/components/translate/core/browser/resources/translate.js
+@@ -7,6 +7,17 @@
+ // language to another.
+ // It should be included in the page before the Translate Element script.
+ 
++// QUANTANIUM NOTE: Since 2026 Google's translate-pa.googleapis.com backend
++// rejects unauthenticated requests (HTTP 403), which silently killed page
++// translation in every unbranded Chromium build. The engine below restores
++// translation by driving the still-open, keyless
++// https://translate.googleapis.com/translate_a/t?client=chrome endpoint
++// directly (HTML mode, so inline markup survives) and swapping the translated
++// HTML back into the page block by block. Chromium's translate UI, language
++// detection, preferences and revert flow are untouched: this file keeps the
++// exact same public surface (cr.googleTranslate.translate/revert/finished/
++// errorCode/sourceLang) that components/translate's TranslateAgent drives.
++
+ // eslint-disable-next-line no-var
+ var cr = cr || {};
+ 
+@@ -127,6 +138,13 @@ cr.googleTranslate = (function() {
+    */
+   let customJavaScriptLoader;
+ 
++  /**
++   * QUANTANIUM: source language requested by the last translate() call, and
++   * the language the keyless endpoint detected when 'auto' was requested.
++   */
++  let requestedSourceLang = '';
++  let detectedSourceLang = '';
++
+   function checkLibReady() {
+     if (lib.isAvailable()) {
+       readyTime = performance.now();
+@@ -149,11 +167,11 @@ cr.googleTranslate = (function() {
+       // TODO(toyoshim): Remove boolean case once a server is updated.
+       errorCode = ERROR['TRANSLATION_ERROR'];
+       // We failed to translate, restore so the page is in a consistent state.
+-      lib.restore();
++      quantaniumRestore();
+       invokeResultCallback();
+     } else if (typeof opt_error === 'number' && opt_error !== 0) {
+       errorCode = TRANSLATE_ERROR_TO_ERROR_CODE_MAP[opt_error];
+-      lib.restore();
++      quantaniumRestore();
+       invokeResultCallback();
+     }
+     // Translate works differently depending on the prescence of the native
+@@ -185,9 +203,312 @@ cr.googleTranslate = (function() {
+     }
+   }
+ 
++  // ===========================================================================
++  // QUANTANIUM keyless translation engine.
++  // ===========================================================================
++
++  /**
++   * QUANTANIUM: the endpoint Chromium's own language list also uses; it
++   * answers without API keys, accepts POST bodies (so long pages fit) and its
++   * format=html mode preserves inline markup. Verified live: CORS is '*'.
++   */
++  const QUANTANIUM_TRANSLATE_URL =
++      'https://translate.googleapis.com/translate_a/t?client=chrome&format=html';
++
++  /**
++   * QUANTANIUM: original HTML of every node this engine translated, for
++   * revert(). Keyed by a per-node monotonically increasing id stamped into a
++   * data attribute so repeated translate/revert cycles behave.
++   * @type {Map<number, string>}
++   */
++  const quantaniumOriginals = new Map();
++  let quantaniumNodeSeq = 0;
++  let quantaniumRunning = false;
++
++  /**
++   * QUANTANIUM: collects the page's text-bearing block elements, skipping
++   * scripts, invisible containers, form controls and elements the page marked
++   * as notranslate, and dropping elements nested inside an already selected
++   * one so nothing is translated twice.
++   */
++  function quantaniumSelectBlocks() {
++    const selector =
++        'h1,h2,h3,h4,h5,h6,p,li,dd,dt,blockquote,figcaption,td,th,caption,div,span';
++    const candidates = document.querySelectorAll(selector);
++    const blocks = [];
++    const selected = new Set();
++    for (const el of candidates) {
++      if (blocks.length >= 900) {
++        break;
++      }
++      if (!(el instanceof Element) || !el.ownerDocument) {
++        continue;
++      }
++      if (el.closest('script,style,noscript,textarea,pre,code,template')) {
++        continue;
++      }
++      if (el.closest('[translate="no"]') || el.getAttribute('translate') === 'no') {
++        continue;
++      }
++      if (el.closest('[aria-hidden="true"]')) {
++        continue;
++      }
++      // Skip elements nested inside an already-selected block.
++      let nested = false;
++      let parent = el.parentElement;
++      while (parent) {
++        if (selected.has(parent)) {
++          nested = true;
++          break;
++        }
++        parent = parent.parentElement;
++      }
++      if (nested) {
++        continue;
++      }
++      // Only elements that (after cleaning) actually carry visible text.
++      const text = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
++      if (text.length < 2) {
++        continue;
++      }
++      blocks.push(el);
++      selected.add(el);
++    }
++    return blocks;
++  }
++
++  /**
++   * QUANTANIUM: one XHR round trip. Sends the batch HTML, returns the parsed
++   * response: {html, detected}. The endpoint answers either
++   * [translatedHtml] or [[translatedHtml, detectedLanguage]].
++   */
++  function quantaniumRequest(q, sourceLang, targetLang, onDone, onError) {
++    try {
++      const xhr = new XMLHttpRequest();
++      const url = QUANTANIUM_TRANSLATE_URL +
++          '&sl=' + encodeURIComponent(sourceLang) +
++          '&tl=' + encodeURIComponent(targetLang);
++      xhr.open('POST', url, true);
++      xhr.timeout = 20000;
++      xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
++      xhr.onreadystatechange = function() {
++        if (this.readyState !== this.DONE) {
++          return;
++        }
++        if (this.status !== 200) {
++          onError('HTTP ' + this.status);
++          return;
++        }
++        let parsed;
++        try {
++          parsed = JSON.parse(this.responseText);
++        } catch (err) {
++          onError('bad JSON');
++          return;
++        }
++        if (!Array.isArray(parsed) || parsed.length === 0) {
++          onError('bad payload');
++          return;
++        }
++        const first = parsed[0];
++        if (Array.isArray(first)) {
++          onDone({html: String(first[0] || ''), detected: String(first[1] || '')});
++        } else {
++          onDone({html: String(first || ''), detected: ''});
++        }
++      };
++      const body = 'q=' + encodeURIComponent(q);
++      xhr.send(body);
++    } catch (err) {
++      onError(String(err));
++    }
++  }
++
++  /**
++   * QUANTANIUM: swaps translated HTML into one element. The response is
++   * parsed through DOMParser so raw HTML from the network never executes.
++   */
++  function quantaniumApplyHtml(el, html) {
++    if (!html || !html.trim()) {
++      return false;
++    }
++    const doc = new DOMParser().parseFromString(html, 'text/html');
++    const newHtml = doc.body ? doc.body.innerHTML : '';
++    if (!newHtml.trim()) {
++      return false;
++    }
++    const id = ++quantaniumNodeSeq;
++    if (!el.hasAttribute('data-quantanium-id')) {
++      el.setAttribute('data-quantanium-id', String(id));
++      quantaniumOriginals.set(id, el.innerHTML);
++    } else {
++      const existing = Number(el.getAttribute('data-quantanium-id'));
++      if (!quantaniumOriginals.has(existing)) {
++        quantaniumOriginals.set(existing, el.innerHTML);
++        el.setAttribute('data-quantanium-id', String(existing));
++      }
++    }
++    el.innerHTML = newHtml;
++    return true;
++  }
++
++  /**
++   * QUANTANIUM: translates the page with the keyless endpoint. Blocks are
++   * grouped into batches (one POST each, at most two batches in flight) and
++   * progress is reported through the same callback the library used.
++   */
++  function quantaniumTranslatePage(sourceLang, targetLang) {
++    const blocks = quantaniumSelectBlocks();
++    if (blocks.length === 0) {
++      finished = true;
++      endTime = performance.now();
++      onTranslateProgress(1.0, true);
++      return;
++    }
++    quantaniumRunning = true;
++    detectedSourceLang = '';
++
++    // Build batches of ~1800 chars of HTML.
++    const batches = [];
++    let batch = [];
++    let size = 0;
++    for (const el of blocks) {
++      const len = (el.innerHTML || '').length + 1;
++      if (size + len > 1800 && batch.length > 0) {
++        batches.push(batch);
++        batch = [];
++        size = 0;
++      }
++      batch.push(el);
++      size += len;
++    }
++    if (batch.length > 0) {
++      batches.push(batch);
++    }
++
++    const total = batches.length;
++    let doneCount = 0;
++    let failures = 0;
++    let nextBatch = 0;
++
++    function reportProgress() {
++      if (failures === 0) {
++        onTranslateProgress(doneCount / total, false);
++      }
++    }
++
++    function pump() {
++      while (nextBatch < total && inflight < 2) {
++        launch(nextBatch++);
++      }
++    }
++
++    let inflight = 0;
++    function launch(index) {
++      inflight++;
++      const batchElements = batches[index];
++      const htmlParts = [];
++      for (const el of batchElements) {
++        htmlParts.push(el.outerHTML);
++      }
++      quantaniumRequest(
++          htmlParts.join('\n'), sourceLang, targetLang,
++          function(result) {
++            inflight--;
++            if (!quantaniumRunning) {
++              doneCount++;
++              return;
++            }
++            if (result.detected && !detectedSourceLang) {
++              detectedSourceLang = result.detected;
++            }
++            const doc = new DOMParser().parseFromString(result.html, 'text/html');
++            const nodes = doc.body ? Array.from(doc.body.children) : [];
++            if (nodes.length === batchElements.length) {
++              for (let i = 0; i < batchElements.length; i++) {
++                quantaniumApplyHtml(
++                    batchElements[i], nodes[i] ? nodes[i].innerHTML : '');
++              }
++            } else {
++              // Element counts diverged (the service merged or split a
++              // block): fall back to per-element requests for this batch.
++              for (const el of batchElements) {
++                quantaniumRequest(
++                    el.outerHTML, sourceLang, targetLang,
++                    function(single) {
++                      if (result.detected && !detectedSourceLang) {
++                        // Keep batch-level detection first.
++                      }
++                      quantaniumApplyHtml(el, single.html);
++                    },
++                    function() {
++                      failures++;
++                    });
++              }
++            }
++            doneCount++;
++            reportProgress();
++            if (doneCount === total) {
++              quantaniumRunning = false;
++              if (failures > 0) {
++                errorCode = ERROR['TRANSLATION_ERROR'];
++                quantaniumRestore();
++                invokeResultCallback();
++              } else {
++                finished = true;
++                endTime = performance.now();
++                onTranslateProgress(1.0, true);
++              }
++            } else {
++              pump();
++            }
++          },
++          function(message) {
++            inflight--;
++            doneCount++;
++            failures++;
++            reportProgress();
++            if (doneCount === total) {
++              quantaniumRunning = false;
++              errorCode = ERROR['TRANSLATION_ERROR'];
++              quantaniumRestore();
++              invokeResultCallback();
++            } else {
++              pump();
++            }
++          });
++    }
++
++    pump();
++  }
++
++  /**
++   * QUANTANIUM: restores every node this engine translated to its original
++   * HTML and clears the bookkeeping.
++   */
++  function quantaniumRestore() {
++    quantaniumRunning = false;
++    for (const [id, html] of quantaniumOriginals) {
++      const el =
++          document.querySelector('[data-quantanium-id="' + id + '"]');
++      if (el) {
++        try {
++          el.innerHTML = html;
++        } catch (err) {
++          // The node may have been detached by the page itself.
++        }
++      }
++    }
++    quantaniumOriginals.clear();
++    document.querySelectorAll('[data-quantanium-id]').forEach((el) => {
++      el.removeAttribute('data-quantanium-id');
++    });
++    detectedSourceLang = '';
++  }
++
+   window.addEventListener('pagehide', function(event) {
+     if (libReady && event.persisted) {
+-      lib.restore();
++      quantaniumRestore();
+     }
+   });
+ 
+@@ -269,7 +590,10 @@ cr.googleTranslate = (function() {
+       if (!libReady || !finished || errorCode !== ERROR['NONE']) {
+         return '';
+       }
+-      if (!lib.getDetectedLanguage) {
++      if (requestedSourceLang === 'auto' && detectedSourceLang) {
++        return detectedSourceLang;
++      }
++      if (!lib || !lib.getDetectedLanguage) {
+         return 'und';
+       }  // Defined as language_detection::kUnknownLanguageCode in C++.
+       return lib.getDetectedLanguage();
+@@ -326,8 +650,9 @@ cr.googleTranslate = (function() {
+         return false;
+       }
+       startTime = performance.now();
++      requestedSourceLang = sourceLang;
+       try {
+-        lib.translatePage(sourceLang, targetLang, onTranslateProgress);
++        quantaniumTranslatePage(sourceLang, targetLang);
+       } catch (err) {
+         console.error('Translate: ' + err);
+         errorCode = ERROR['UNEXPECTED_SCRIPT_ERROR'];
+@@ -342,7 +667,14 @@ cr.googleTranslate = (function() {
+      * any performed translation.  Does nothing if the page was not translated.
+      */
+     revert() {
+-      lib.restore();
++      quantaniumRestore();
++      try {
++        if (lib && lib.restore) {
++          lib.restore();
++        }
++      } catch (err) {
++        // The Google library never translated anything in this flow.
++      }
+     },
+ 
+     /**
+@@ -372,10 +704,16 @@ cr.googleTranslate = (function() {
+         serverParams = undefined;
+         gtTimeInfo = undefined;
+       } catch (err) {
+-        errorCode = ERROR['INITIALIZATION_ERROR'];
++        // QUANTANIUM: the Google library is no longer required — the keyless
++        // engine below performs the translation — so a failed initialization
++        // no longer blocks the flow. |lib| stays undefined and every use of
++        // it in this file is guarded.
++        lib = undefined;
+         translateApiKey = undefined;
+         serverParams = undefined;
+         gtTimeInfo = undefined;
++        readyTime = performance.now();
++        libReady = true;
+         invokeReadyCallback();
+         return;
+       }
+-- 
+2.47.3
+

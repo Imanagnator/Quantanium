@@ -8,4 +8,12 @@ quantanium_bridge_java_sources = [
   "//quantanium/bridge/java/src/com/quantanium/browser/bridge/QuantaniumBottomBar.java",
   "//quantanium/bridge/java/src/com/quantanium/browser/bridge/ExtensionsImpl.java",
   "//quantanium/bridge/java/src/com/quantanium/browser/bridge/Quantanium.java",
+  "//quantanium/bridge/java/src/com/quantanium/browser/bridge/QuantaniumPlusDrawable.java",
+  "//quantanium/bridge/java/src/com/quantanium/browser/bridge/readaloud/QuantaniumEdgeTtsClient.java",
+  "//quantanium/bridge/java/src/com/quantanium/browser/bridge/readaloud/QuantaniumHub.java",
+  "//quantanium/bridge/java/src/com/quantanium/browser/bridge/readaloud/QuantaniumReadAloud.java",
+  "//quantanium/bridge/java/src/com/quantanium/browser/bridge/readaloud/QuantaniumReadAloudService.java",
+  "//quantanium/bridge/java/src/com/quantanium/browser/bridge/readaloud/QuantaniumReadAloudSession.java",
+  "//quantanium/bridge/java/src/com/quantanium/browser/bridge/readaloud/QuantaniumTtsDrm.java",
+  "//quantanium/bridge/java/src/com/quantanium/browser/bridge/readaloud/QuantaniumVoiceStore.java",
 ]

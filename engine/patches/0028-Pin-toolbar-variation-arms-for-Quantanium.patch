@@ -1,0 +1,44 @@
+From 7abf19104aa3f0421056ae5b919407d0751f55dc Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Mon, 14 Dec 2026 21:46:14 +0000
+Subject: [PATCH] Pin the toolbar variation arms for Quantanium
+
+With the field-trial testing config enabled (args.gn now sets
+disable_fieldtrial_testing_config = false), the Android Bottom Bar
+experiments can flip sAndroidBottomBarKeepAppMenuInToolbar and move the
+back button into the omnibox or hide the three-dot menu. Quantanium's
+design requires the opposite: back outside, three-dot always in the
+toolbar, Quantanium's own logo hub in the bottom bar. The two variation
+queries are therefore pinned deterministically.
+---
+ .../chrome/browser/toolbar/ToolbarVariationUtils.java  | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarVariationUtils.java b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarVariationUtils.java
+index 9a3b329..ff882ea 100644
+--- a/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarVariationUtils.java
++++ b/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/ToolbarVariationUtils.java
+@@ -18,14 +18,16 @@ public final class ToolbarVariationUtils {
+ 
+     /** Whether the back button should be in the omnibox. */
+     public static boolean shouldBackButtonBeInOmnibox() {
+-        // Returns true if app menu is not kept in toolbar (Arm 1A).
+-        return !ChromeFeatureList.sAndroidBottomBarKeepAppMenuInToolbar.getValue();
++        // Quantanium: the back button always sits outside the omnibox on
++        // phones; bottom-bar experiments must not move it into the pill.
++        return false;
+     }
+ 
+     /** Whether the app menu should be in the toolbar. */
+     public static boolean shouldAppMenuBeInToolbar() {
+-        // Arm 1B has app menu in toolbar.
+-        return ChromeFeatureList.sAndroidBottomBarKeepAppMenuInToolbar.getValue();
++        // Quantanium: the three-dot Chromium menu stays in the top toolbar;
++        // the Quantanium bottom bar carries its own logo hub instead.
++        return true;
+     }
+ 
+     /**
+-- 
+2.47.3
+
