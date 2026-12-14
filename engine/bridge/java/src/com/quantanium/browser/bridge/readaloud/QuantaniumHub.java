@@ -104,7 +104,7 @@ public final class QuantaniumHub {
                 selector.openNewTab(
                     new org.chromium.content_public.browser.LoadUrlParams(
                         org.chromium.components.embedder_support.util.UrlConstants
-                            .CHROME_SETTINGS_URL),
+                            .SETTINGS_URL),
                     org.chromium.chrome.browser.tab.TabLaunchType.FROM_CHROME_UI,
                     tab != null && tab.isIncognitoBranded() ? null : tab,
                     /* incognito= */ false);
