@@ -1,0 +1,87 @@
+From c39b004ebee2b3583c87494d8092d2e35cfc60f1 Mon Sep 17 00:00:00 2001
+From: Tamal Mitra <t.9883693046@gmail.com>
+Date: Mon, 14 Dec 2026 11:18:00 +0000
+Subject: [PATCH] Separate Chromium engine version from APK versionName
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+On Android, upstream Chromium implements version_info::GetVersionNumber()
+by returning base::android::apk_info::package_version_name(). When
+quantanium_version_name (patch 0018) sets android:versionName to
+Quantanium's own release version (e.g. 1.1.x), the entire engine —
+User-Agent (Chrome/1.0.0.0), UA Client Hints (Sec-CH-UA: "Chromium";v="1"),
+chrome://version, and Extension minimum_chrome_version checks — reports
+Quantanium's version instead of 159.0.8154.58.
+
+Define PRODUCT_VERSION unconditionally in version_info_values.h.version
+so version_info::GetVersionNumber() returns the real Chromium engine
+version on Android, while Settings > About reads
+apk_info::package_version_name() so the browser UI keeps displaying
+Quantanium's own release version.
+---
+ base/version_info/version_info.cc                     |  6 +-----
+ base/version_info/version_info_values.h.version       |  2 --
+ .../android/preferences/about_settings_bridge.cc      | 11 ++++++++---
+ 3 files changed, 9 insertions(+), 10 deletions(-)
+
+diff --git a/base/version_info/version_info.cc b/base/version_info/version_info.cc
+index 4b76dfc..f70e4a5 100644
+--- a/base/version_info/version_info.cc
++++ b/base/version_info/version_info.cc
+@@ -11,15 +11,11 @@
+ #include "base/strings/string_number_conversions.h"
+ #include "base/version.h"
+ 
+-#if BUILDFLAG(IS_ANDROID)
+-#include "base/android/apk_info.h"
+-#endif
+-
+ namespace version_info {
+ 
+ #if BUILDFLAG(IS_ANDROID)
+ std::string_view GetVersionNumber() {
+-  return base::android::apk_info::package_version_name();
++  return PRODUCT_VERSION;
+ }
+ #endif
+ 
+diff --git a/base/version_info/version_info_values.h.version b/base/version_info/version_info_values.h.version
+index e7a1452..955877d 100644
+--- a/base/version_info/version_info_values.h.version
++++ b/base/version_info/version_info_values.h.version
+@@ -8,9 +8,7 @@
+ #include "build/build_config.h"
+ 
+ #define PRODUCT_NAME "@PRODUCT_FULLNAME@"
+-#if !BUILDFLAG(IS_ANDROID)
+ #define PRODUCT_VERSION "@MAJOR@.@MINOR@.@BUILD@.@PATCH@"
+-#endif
+ #define LAST_CHANGE "@LASTCHANGE@"
+ #define IS_OFFICIAL_BUILD @OFFICIAL_BUILD@
+ 
+diff --git a/chrome/browser/android/preferences/about_settings_bridge.cc b/chrome/browser/android/preferences/about_settings_bridge.cc
+index a4568e9..f01b120 100644
+--- a/chrome/browser/android/preferences/about_settings_bridge.cc
++++ b/chrome/browser/android/preferences/about_settings_bridge.cc
+@@ -16,9 +16,14 @@
+ const char kSeparator[] = " ";
+ 
+ static std::string JNI_AboutSettingsBridge_GetApplicationVersion() {
+-  return base::JoinString({base::android::apk_info::host_package_label(),
+-                           version_info::GetVersionNumber()},
+-                          kSeparator);
++  const std::string& app_version =
++      base::android::apk_info::package_version_name();
++  const std::string_view display_version =
++      app_version.empty() ? version_info::GetVersionNumber()
++                          : std::string_view(app_version);
++  return base::JoinString(
++      {base::android::apk_info::host_package_label(), display_version},
++      kSeparator);
+ }
+ 
+ static std::string JNI_AboutSettingsBridge_GetOSVersion() {
+-- 
+2.39.5
+

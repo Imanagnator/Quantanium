@@ -171,14 +171,14 @@ write_gn_args() {
         echo "# Generated per-build metadata (Quantanium v${QUANTANIUM_VERSION} b${QUANTANIUM_BUILD_CODE})"
         echo "android_channel = \"$([ "$ENGINE_BUILD_MODE" = "debug" ] && echo dev || echo stable)\""
         echo "quantanium_version_code = \"${QUANTANIUM_APK_VERSION_CODE}\""
-        # NOTE: quantanium_version_name (patch 0018) is intentionally NOT set.
-        # On Android the manifest versionName is the version source for
-        # version_info::GetVersion(), the UA product token and UA-CH brand
-        # versions, so it must remain the exact upstream engine version;
-        # the b12/b13 "1.1.5 (bNN)" value made base::Version invalid and
-        # CHECK-aborted every launch. The per-build tag is stamped into the
-        # Settings > About attribution string instead
-        # (stamp_quantanium_build_tag above).
+        # Patch 0024 decouples version_info::GetVersionNumber() (which now
+        # returns Chromium's compiled PRODUCT_VERSION = 159.0.8154.58) from
+        # apk_info::package_version_name(), while AboutSettingsBridge reads
+        # package_version_name() directly. Setting quantanium_version_name to
+        # the clean 3-part SemVer QUANTANIUM_VERSION lets Android App Info and
+        # Settings > About display Quantanium 1.1.6 while User-Agent,
+        # Sec-CH-UA, chrome://version, and Extensions see 159.0.8154.58.
+        echo "quantanium_version_name = \"${QUANTANIUM_VERSION}\""
     } >> "$tmp_args"
 
     if [ ! -f "$out_args" ] || ! cmp -s "$tmp_args" "$out_args"; then
@@ -586,10 +586,9 @@ if os.path.isfile(cert_txt):
 
 # The manifest versionName is read back from the packaged artifact itself
 # (aapt2 dump badging of the signed APK), so metadata.json can never drift
-# from what Android actually reads. It must stay the upstream engine version:
-# on Android version_info::GetVersion() parses it, and the UA product token
-# and UA-CH brand versions derive from it (b12/b13 shipped a Quantanium
-# versionName there and CHECK-aborted every launch; see patch 0023).
+# from what Android actually reads. Patch 0024 decouples engine version
+# reporting (User-Agent, Sec-CH-UA, chrome://version, Extensions) from
+# android:versionName so the manifest can carry clean SemVer 1.1.x.
 version_name = ""
 badging_txt = os.path.join(diag_dir, "badging.txt") if diag_dir else ""
 if os.path.isfile(badging_txt):

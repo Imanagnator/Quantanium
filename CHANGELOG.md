@@ -3,6 +3,14 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.1.6] - 2026-12-14 (b15 — separate Quantanium 1.1.6 app version from Chromium 159 engine version)
+
+### Fixed
+- **Quantanium keeps its own `1.1.6` app version everywhere user-facing while websites and extensions see the real Chromium `159.0.8154.58` engine version** (new patch `0024` + `engine/build.sh`):
+  - On Android, upstream Chromium implements `version_info::GetVersionNumber()` by reading `base::android::apk_info::package_version_name()` (`android:versionName`), rather than its compiled `PRODUCT_VERSION`. Whenever `android:versionName` was set to `1.1.5` (patch `0018`), `GetMajorVersionNumber()` dropped to `1` — causing `User-Agent` to send `Chrome/1.0.0.0`, `Sec-CH-UA` to send `"Chromium";v="1"`, `chrome://version` to show `1.1.5`, and Extension `minimum_chrome_version` checks (`ChromeExtensionsBrowserClient::IsMinBrowserVersionSupported`) to treat the browser as Chrome `1.1.5` instead of `159.0.8154.58`.
+  - Patch `0024` defines `PRODUCT_VERSION` unconditionally on Android in `base/version_info/version_info_values.h.version` and makes `version_info::GetVersionNumber()` return `PRODUCT_VERSION` (`159.0.8154.58`), matching desktop Chromium.
+  - `chrome/browser/android/preferences/about_settings_bridge.cc` (`JNI_AboutSettingsBridge_GetApplicationVersion()`) now reads `base::android::apk_info::package_version_name()` directly, and `engine/build.sh` sets `quantanium_version_name` to clean SemVer `1.1.6` (with `v1.1.6 (b15)` also stamped into the About attribution row). Android App Info and **Settings > About Chrome** display **`Quantanium 1.1.6`**, while `google.com`, `Sec-CH-UA`, `chrome://version`, and Extensions see **`159.0.8154.58`**.
+
 ## [1.1.5] - 2026-12-14 (b14 — startup crash killed: the tombstone finally named the file and line, and the bug was our own versionName)
 
 ### Diagnosed (from the user-supplied tombstone, then proven line by line in the pinned 159.0.8154.58 sources)
