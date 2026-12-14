@@ -42,8 +42,11 @@ public final class QuantaniumHub {
   private QuantaniumHub() {}
 
   /** Opens the hub for the given browser activity. */
-  public static void show(ChromeActivity activity) {
-    if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
+  public static void show(Activity rawActivity) {
+    if (!(rawActivity instanceof ChromeActivity activity)) {
+      return;
+    }
+    if (activity.isFinishing() || activity.isDestroyed()) {
       return;
     }
     QuantaniumVoiceStore.get(activity).ensureFirstSetup();
@@ -81,7 +84,7 @@ public final class QuantaniumHub {
           if (tab != null && selector != null) {
             selector.openNewTab(
                 new org.chromium.content_public.browser.LoadUrlParams(
-                    org.chromium.chrome.browser.url_constants.UrlConstants.CHROME_EXTENSIONS_URL),
+                    org.chromium.components.embedder_support.util.UrlConstants.CHROME_EXTENSIONS_URL),
                 org.chromium.chrome.browser.tab.TabLaunchType.FROM_CHROME_UI,
                 tab.isIncognitoBranded() ? null : tab,
                 /* incognito= */ false);
@@ -100,7 +103,7 @@ public final class QuantaniumHub {
               if (selector != null) {
                 selector.openNewTab(
                     new org.chromium.content_public.browser.LoadUrlParams(
-                        org.chromium.chrome.browser.url_constants.UrlConstants
+                        org.chromium.components.embedder_support.util.UrlConstants
                             .CHROME_SETTINGS_URL),
                     org.chromium.chrome.browser.tab.TabLaunchType.FROM_CHROME_UI,
                     tab != null && tab.isIncognitoBranded() ? null : tab,
@@ -154,7 +157,7 @@ public final class QuantaniumHub {
    * The Read Aloud row is dynamic: it shows start/stop depending on the
    * current session state, so it is rebuilt when the hub is opened.
    */
-  private static View buildReadAloudRow(ChromeActivity activity) {
+  private static void buildReadAloudRow(ChromeActivity activity) {
     if (QuantaniumReadAloud.isRunning()) {
       showReadAloudControls(activity);
     } else {
