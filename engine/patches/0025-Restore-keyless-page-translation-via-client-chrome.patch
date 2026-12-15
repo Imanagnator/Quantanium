@@ -1,4 +1,4 @@
-From f890096ccbf95324c1d06206a865fddabfe37800 Mon Sep 17 00:00:00 2001
+From e198e2f498d5bf93e5e330718cd5e00c9f7336a0 Mon Sep 17 00:00:00 2001
 From: Tamal Mitra <t.9883693046@gmail.com>
 Date: Mon, 14 Dec 2026 21:46:14 +0000
 Subject: [PATCH] Restore page translation through the keyless chrome client
@@ -22,11 +22,11 @@ Chromium's whole translate UI, prefs and revert flow keep working. The
 Google library is kept as a no-op fallback and a failed library init no
 longer blocks the flow.
 ---
- .../core/browser/resources/translate.js       | 352 +++++++++++++++++-
- 1 file changed, 345 insertions(+), 7 deletions(-)
+ .../core/browser/resources/translate.js       | 392 +++++++++++++++++-
+ 1 file changed, 385 insertions(+), 7 deletions(-)
 
 diff --git a/components/translate/core/browser/resources/translate.js b/components/translate/core/browser/resources/translate.js
-index 71381ea..f600fbb 100644
+index 71381ea..44670d8 100644
 --- a/components/translate/core/browser/resources/translate.js
 +++ b/components/translate/core/browser/resources/translate.js
 @@ -7,6 +7,17 @@
@@ -75,7 +75,7 @@ index 71381ea..f600fbb 100644
        invokeResultCallback();
      }
      // Translate works differently depending on the prescence of the native
-@@ -185,9 +203,312 @@ cr.googleTranslate = (function() {
+@@ -185,9 +203,352 @@ cr.googleTranslate = (function() {
      }
    }
  
@@ -164,28 +164,46 @@ index 71381ea..f600fbb 100644
 +      const url = QUANTANIUM_TRANSLATE_URL +
 +          '&sl=' + encodeURIComponent(sourceLang) +
 +          '&tl=' + encodeURIComponent(targetLang);
++      let settled = false;
++      function fail(reason) {
++        if (settled) {
++          return;
++        }
++        settled = true;
++        onError(reason);
++      }
 +      xhr.open('POST', url, true);
 +      xhr.timeout = 20000;
 +      xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
++      xhr.onerror = function() {
++        fail('network error');
++      };
++      xhr.ontimeout = function() {
++        fail('timeout');
++      };
++      xhr.onabort = function() {
++        fail('aborted');
++      };
 +      xhr.onreadystatechange = function() {
-+        if (this.readyState !== this.DONE) {
++        if (this.readyState !== this.DONE || settled) {
 +          return;
 +        }
 +        if (this.status !== 200) {
-+          onError('HTTP ' + this.status);
++          fail('HTTP ' + this.status);
 +          return;
 +        }
 +        let parsed;
 +        try {
 +          parsed = JSON.parse(this.responseText);
 +        } catch (err) {
-+          onError('bad JSON');
++          fail('bad JSON');
 +          return;
 +        }
 +        if (!Array.isArray(parsed) || parsed.length === 0) {
-+          onError('bad payload');
++          fail('bad payload');
 +          return;
 +        }
++        settled = true;
 +        const first = parsed[0];
 +        if (Array.isArray(first)) {
 +          onDone({html: String(first[0] || ''), detected: String(first[1] || '')});
@@ -280,6 +298,40 @@ index 71381ea..f600fbb 100644
 +    }
 +
 +    let inflight = 0;
++    function quantaniumExtractSingleInnerHtml(el, html) {
++      const doc = new DOMParser().parseFromString(html, 'text/html');
++      if (!doc.body) {
++        return '';
++      }
++      if (doc.body.children.length === 1 &&
++          doc.body.firstElementChild.tagName === el.tagName) {
++        return doc.body.firstElementChild.innerHTML;
++      }
++      return doc.body.innerHTML;
++    }
++
++    function finishBatch(hadFailure) {
++      if (hadFailure) {
++        failures++;
++      }
++      doneCount++;
++      reportProgress();
++      if (doneCount === total) {
++        quantaniumRunning = false;
++        if (failures > 0) {
++          errorCode = ERROR['TRANSLATION_ERROR'];
++          quantaniumRestore();
++          invokeResultCallback();
++        } else {
++          finished = true;
++          endTime = performance.now();
++          onTranslateProgress(1.0, true);
++        }
++      } else {
++        pump();
++      }
++    }
++
 +    function launch(index) {
 +      inflight++;
 +      const batchElements = batches[index];
@@ -305,53 +357,41 @@ index 71381ea..f600fbb 100644
 +                quantaniumApplyHtml(
 +                    batchElements[i], nodes[i] ? nodes[i].innerHTML : '');
 +              }
++              finishBatch(false);
 +            } else {
-+              // Element counts diverged (the service merged or split a
-+              // block): fall back to per-element requests for this batch.
++              // Element counts diverged: fall back to per-element innerHTML
++              // requests and wait for every element before finishing the batch.
++              let pendingSingles = batchElements.length;
++              let batchFailed = false;
 +              for (const el of batchElements) {
 +                quantaniumRequest(
-+                    el.outerHTML, sourceLang, targetLang,
++                    el.innerHTML, sourceLang, targetLang,
 +                    function(single) {
-+                      if (result.detected && !detectedSourceLang) {
-+                        // Keep batch-level detection first.
++                      if (quantaniumRunning) {
++                        if (single.detected && !detectedSourceLang) {
++                          detectedSourceLang = single.detected;
++                        }
++                        quantaniumApplyHtml(
++                            el, quantaniumExtractSingleInnerHtml(el, single.html));
 +                      }
-+                      quantaniumApplyHtml(el, single.html);
++                      pendingSingles--;
++                      if (pendingSingles === 0) {
++                        finishBatch(batchFailed);
++                      }
 +                    },
 +                    function() {
-+                      failures++;
++                      batchFailed = true;
++                      pendingSingles--;
++                      if (pendingSingles === 0) {
++                        finishBatch(true);
++                      }
 +                    });
 +              }
-+            }
-+            doneCount++;
-+            reportProgress();
-+            if (doneCount === total) {
-+              quantaniumRunning = false;
-+              if (failures > 0) {
-+                errorCode = ERROR['TRANSLATION_ERROR'];
-+                quantaniumRestore();
-+                invokeResultCallback();
-+              } else {
-+                finished = true;
-+                endTime = performance.now();
-+                onTranslateProgress(1.0, true);
-+              }
-+            } else {
-+              pump();
 +            }
 +          },
 +          function(message) {
 +            inflight--;
-+            doneCount++;
-+            failures++;
-+            reportProgress();
-+            if (doneCount === total) {
-+              quantaniumRunning = false;
-+              errorCode = ERROR['TRANSLATION_ERROR'];
-+              quantaniumRestore();
-+              invokeResultCallback();
-+            } else {
-+              pump();
-+            }
++            finishBatch(true);
 +          });
 +    }
 +
@@ -389,7 +429,7 @@ index 71381ea..f600fbb 100644
      }
    });
  
-@@ -269,7 +590,10 @@ cr.googleTranslate = (function() {
+@@ -269,7 +630,10 @@ cr.googleTranslate = (function() {
        if (!libReady || !finished || errorCode !== ERROR['NONE']) {
          return '';
        }
@@ -401,7 +441,7 @@ index 71381ea..f600fbb 100644
          return 'und';
        }  // Defined as language_detection::kUnknownLanguageCode in C++.
        return lib.getDetectedLanguage();
-@@ -326,8 +650,9 @@ cr.googleTranslate = (function() {
+@@ -326,8 +690,9 @@ cr.googleTranslate = (function() {
          return false;
        }
        startTime = performance.now();
@@ -412,7 +452,7 @@ index 71381ea..f600fbb 100644
        } catch (err) {
          console.error('Translate: ' + err);
          errorCode = ERROR['UNEXPECTED_SCRIPT_ERROR'];
-@@ -342,7 +667,14 @@ cr.googleTranslate = (function() {
+@@ -342,7 +707,14 @@ cr.googleTranslate = (function() {
       * any performed translation.  Does nothing if the page was not translated.
       */
      revert() {
@@ -428,7 +468,7 @@ index 71381ea..f600fbb 100644
      },
  
      /**
-@@ -372,10 +704,16 @@ cr.googleTranslate = (function() {
+@@ -372,10 +744,16 @@ cr.googleTranslate = (function() {
          serverParams = undefined;
          gtTimeInfo = undefined;
        } catch (err) {
@@ -447,5 +487,5 @@ index 71381ea..f600fbb 100644
          return;
        }
 -- 
-2.47.3
+2.39.5
 

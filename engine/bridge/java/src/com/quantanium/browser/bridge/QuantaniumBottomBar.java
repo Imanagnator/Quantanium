@@ -145,7 +145,11 @@ public final class QuantaniumBottomBar
             activity,
             R.drawable.ic_home_24dp,
             activity.getString(org.chromium.chrome.R.string.accessibility_toolbar_btn_home));
-    mLogoButton = createIconButton(activity, R.drawable.chrome_logo_24dp, "Quantanium");
+    mLogoButton =
+        createIconButton(
+            activity,
+            R.drawable.chrome_logo_24dp,
+            activity.getString(org.chromium.chrome.R.string.app_name));
     mIncognitoButton =
         createIconButton(
             activity,
@@ -474,10 +478,14 @@ public final class QuantaniumBottomBar
             : R.drawable.default_icon_background;
 
     for (ChromeImageButton button :
-        new ChromeImageButton[] {mHomeButton, mLogoButton, mIncognitoButton, mNewTabButton}) {
+        new ChromeImageButton[] {mHomeButton, mIncognitoButton, mNewTabButton}) {
       ImageViewCompat.setImageTintList(button, tint);
       button.setBackgroundResource(bgRes);
     }
+    // Preserve the Quantanium gradient swirl logo colors instead of painting
+    // a solid monochrome tint over R.drawable.chrome_logo_24dp.
+    ImageViewCompat.setImageTintList(mLogoButton, null);
+    mLogoButton.setBackgroundResource(bgRes);
 
     mTabsButton.setBackgroundResource(bgRes);
     mPlusDrawable.setTintListFromBar(tint);

@@ -1,13 +1,13 @@
-From 5f2fc3d8bce545817d81d0d9074f051d93311272 Mon Sep 17 00:00:00 2001
+From 7ffca727141e590dd5826df35b49e6be805b128b Mon Sep 17 00:00:00 2001
 From: Tamal Mitra <t.9883693046@gmail.com>
 Date: Fri, 11 Dec 2026 12:12:06 +0000
 Subject: [PATCH] Add Quantanium attribution to About settings
 
 ---
- .../java/res/xml/about_chrome_preferences.xml     |  4 ++++
- .../res/xml/legal_information_preferences.xml     |  8 ++++++++
- .../ui/android/strings/android_chrome_strings.grd | 15 +++++++++++++++
- 3 files changed, 27 insertions(+)
+ .../java/res/xml/about_chrome_preferences.xml  |  4 ++++
+ .../res/xml/legal_information_preferences.xml  |  8 ++++++++
+ .../android/strings/android_chrome_strings.grd | 18 ++++++++++++++++++
+ 3 files changed, 30 insertions(+)
 
 diff --git a/chrome/android/java/res/xml/about_chrome_preferences.xml b/chrome/android/java/res/xml/about_chrome_preferences.xml
 index fb1dfed..b13797b 100644
@@ -40,10 +40,10 @@ index 32067c1..3e03a43 100644
 +        app:url="@string/quantanium_source_url" />
  </PreferenceScreen>
 diff --git a/chrome/browser/ui/android/strings/android_chrome_strings.grd b/chrome/browser/ui/android/strings/android_chrome_strings.grd
-index c3af843..bdb606d 100644
+index 40d0079..31172df 100644
 --- a/chrome/browser/ui/android/strings/android_chrome_strings.grd
 +++ b/chrome/browser/ui/android/strings/android_chrome_strings.grd
-@@ -2310,6 +2310,21 @@ Your Google account may have other forms of browsing history like searches and a
+@@ -2310,6 +2310,24 @@ Your Google account may have other forms of browsing history like searches and a
        <message name="IDS_LEGAL_INFORMATION_TITLE" desc="Title for legal information [CHAR_LIMIT=32]">
          Legal information
        </message>
@@ -61,6 +61,9 @@ index c3af843..bdb606d 100644
 +      </message>
 +      <message name="IDS_QUANTANIUM_SOURCE_URL" desc="URL for Quantanium official repository." translateable="false">
 +        https://github.com/Imanagnator/Quantanium
++      </message>
++      <message name="IDS_QUANTANIUM_VOICE_ROW" desc="Label for the Read Aloud voice picker row in the Quantanium hub." translateable="false">
++        Read Aloud voices
 +      </message>
        <message name="IDS_OPEN_SOURCE_LICENSE_TITLE" desc="Title for open source license">
          Open source licenses

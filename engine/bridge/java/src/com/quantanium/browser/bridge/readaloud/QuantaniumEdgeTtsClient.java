@@ -16,7 +16,6 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
@@ -37,15 +36,13 @@ import org.json.JSONObject;
 
 /**
  * Client for Microsoft Edge's free neural text-to-speech ("Read Aloud")
- * service. Speaks the raw websocket protocol over a TLS socket: the DRaan
+ * service. Speaks the raw websocket protocol over a TLS socket: the
  * {@code Sec-MS-GEC} token from {@link QuantaniumTtsDrm}, a
  * {@code speech.config} frame, then an SSML frame; the answer streams MP3
  * audio in binary websocket frames until {@code turn.end}.
  *
- * <p>The protocol was verified end to end against the live service (voice
- * catalog fetch plus synthesis for male, female and Hindi voices). No third
- * party dependencies are used: TLS comes from the platform, JSON from
- * {@code org.json}, framing is implemented here.
+ * <p>No third-party dependencies are used: TLS comes from the platform, JSON
+ * from {@code org.json}, and RFC 6455 framing is implemented here.
  */
 @NullMarked
 public final class QuantaniumEdgeTtsClient {
@@ -64,10 +61,26 @@ public final class QuantaniumEdgeTtsClient {
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
           + "Chrome/143.0.0.0 Safari/537.36 Edg/143.0.0.0";
   private static final String OUTPUT_FORMAT = "audio-24khz-48kbitrate-mono-mp3";
+
   /** Hard cap for a single SSML request; longer text must be chunked upstream. */
   static final int MAX_REQUEST_CHARS = 3800;
 
-  private final ExecutorService mExecutor = Executors.newSingleThreadExecutor();
+  // Shared daemon workers prevent thread leaks across sequential Read Aloud chunks.
+  private static final ExecutorService sSynthExecutor =
+      Executors.newSingleThreadExecutor(
+          r -> {
+            Thread thread = new Thread(r, "QuantaniumTtsSynth");
+            thread.setDaemon(true);
+            return thread;
+          });
+  private static final ExecutorService sCatalogExecutor =
+      Executors.newSingleThreadExecutor(
+          r -> {
+            Thread thread = new Thread(r, "QuantaniumTtsCatalog");
+            thread.setDaemon(true);
+            return thread;
+          });
+
   private final Handler mMainHandler = new Handler(Looper.getMainLooper());
   private final SecureRandom mRandom = new SecureRandom();
 
@@ -114,46 +127,79 @@ public final class QuantaniumEdgeTtsClient {
       return shortName;
     }
     String locale = parts[0] + "-" + parts[1];
-    return String.format(Locale.US,
-        "Microsoft Server Speech Text to Speech Voice (%s, %s)", locale, parts[2]);
+    return String.format(
+        Locale.US, "Microsoft Server Speech Text to Speech Voice (%s, %s)", locale, parts[2]);
+  }
+
+  /** Extracts the BCP-47 locale tag (e.g. {@code hi-IN}) from a short voice name. */
+  static String voiceLocale(String shortName) {
+    String[] parts = shortName.split("-");
+    if (parts.length >= 2 && !parts[0].isEmpty() && !parts[1].isEmpty()) {
+      return parts[0] + "-" + parts[1];
+    }
+    return "en-US";
+  }
+
+  /** Escapes text for XML 1.0 and drops illegal control characters. */
+  static String escapeXmlText(String text) {
+    StringBuilder sb = new StringBuilder(text.length());
+    for (int i = 0; i < text.length(); i++) {
+      char ch = text.charAt(i);
+      if (ch < 0x20 && ch != '\t' && ch != '\n' && ch != '\r') {
+        continue;
+      }
+      if (ch == 0xFFFE || ch == 0xFFFF) {
+        continue;
+      }
+      switch (ch) {
+        case '&' -> sb.append("&amp;");
+        case '<' -> sb.append("&lt;");
+        case '>' -> sb.append("&gt;");
+        case '"' -> sb.append("&quot;");
+        case '\'' -> sb.append("&apos;");
+        default -> sb.append(ch);
+      }
+    }
+    return sb.toString();
   }
 
   /** Fetches the whole voice catalog in the background. */
   public void fetchVoices(VoiceListListener listener) {
-    mExecutor.execute(() -> {
-      try {
-        HttpURLConnection connection =
-            (HttpURLConnection) new URL(VOICE_LIST_URL).openConnection();
-        connection.setRequestProperty("User-Agent", USER_AGENT);
-        connection.setRequestProperty("Accept", "*/*");
-        connection.setRequestProperty("Origin", ORIGIN);
-        connection.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
-        connection.setConnectTimeout(15000);
-        connection.setReadTimeout(20000);
-        int code = connection.getResponseCode();
-        if (code != HttpsURLConnection.HTTP_OK) {
-          postError(listener, "Voice list HTTP " + code);
-          return;
-        }
-        String body = readAll(connection.getInputStream());
-        List<VoiceInfo> voices = new ArrayList<>();
-        JSONArray array = new JSONArray(body);
-        for (int i = 0; i < array.length(); i++) {
-          JSONObject entry = array.getJSONObject(i);
-          voices.add(
-              new VoiceInfo(
-                  entry.getString("ShortName"),
-                  entry.getString("Name"),
-                  entry.optString("FriendlyName", entry.getString("ShortName")),
-                  entry.optString("Gender", ""),
-                  entry.optString("Locale", "")));
-        }
-        List<VoiceInfo> frozen = List.copyOf(voices);
-        mMainHandler.post(() -> listener.onVoices(frozen));
-      } catch (IOException | JSONException | RuntimeException e) {
-        postError(listener, e.getMessage());
-      }
-    });
+    sCatalogExecutor.execute(
+        () -> {
+          try {
+            HttpURLConnection connection =
+                (HttpURLConnection) new URL(VOICE_LIST_URL).openConnection();
+            connection.setRequestProperty("User-Agent", USER_AGENT);
+            connection.setRequestProperty("Accept", "*/*");
+            connection.setRequestProperty("Origin", ORIGIN);
+            connection.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(20000);
+            int code = connection.getResponseCode();
+            if (code != HttpsURLConnection.HTTP_OK) {
+              postError(listener, "Voice list HTTP " + code);
+              return;
+            }
+            String body = readAll(connection.getInputStream());
+            List<VoiceInfo> voices = new ArrayList<>();
+            JSONArray array = new JSONArray(body);
+            for (int i = 0; i < array.length(); i++) {
+              JSONObject entry = array.getJSONObject(i);
+              voices.add(
+                  new VoiceInfo(
+                      entry.getString("ShortName"),
+                      entry.getString("Name"),
+                      entry.optString("FriendlyName", entry.getString("ShortName")),
+                      entry.optString("Gender", ""),
+                      entry.optString("Locale", "")));
+            }
+            List<VoiceInfo> frozen = List.copyOf(voices);
+            mMainHandler.post(() -> listener.onVoices(frozen));
+          } catch (IOException | JSONException | RuntimeException e) {
+            postError(listener, e.getMessage());
+          }
+        });
   }
 
   /**
@@ -161,21 +207,31 @@ public final class QuantaniumEdgeTtsClient {
    * characters) into MP3 audio, delivered through {@code listener}.
    */
   public void synthesize(String shortVoiceName, String text, SynthListener listener) {
-    mExecutor.execute(() -> {
-      AtomicBoolean failed = new AtomicBoolean(false);
-      try {
-        synthesizeBlocking(fullVoiceName(shortVoiceName), text, listener, failed);
-        if (!failed.get()) {
-          mMainHandler.post(listener::onDone);
-        }
-      } catch (Exception e) {
-        postError(listener, e.getMessage());
-      }
-    });
+    sSynthExecutor.execute(
+        () -> {
+          AtomicBoolean failed = new AtomicBoolean(false);
+          try {
+            synthesizeBlocking(
+                fullVoiceName(shortVoiceName),
+                voiceLocale(shortVoiceName),
+                text,
+                listener,
+                failed);
+            if (!failed.get()) {
+              mMainHandler.post(listener::onDone);
+            }
+          } catch (Exception e) {
+            postError(listener, e.getMessage());
+          }
+        });
   }
 
   private void synthesizeBlocking(
-      String fullVoiceName, String text, SynthListener listener, AtomicBoolean failed)
+      String fullVoiceName,
+      String locale,
+      String text,
+      SynthListener listener,
+      AtomicBoolean failed)
       throws IOException, NoSuchAlgorithmException {
     String connectionId = UUID.randomUUID().toString().replace("-", "");
     String gec = QuantaniumTtsDrm.generateSecMsGec();
@@ -191,7 +247,9 @@ public final class QuantaniumEdgeTtsClient {
     SSLContext context = SSLContext.getDefault();
     try (SSLSocket socket = (SSLSocket) context.getSocketFactory().createSocket(WSS_HOST, 443)) {
       socket.setSoTimeout(30000);
+      socket.setTcpNoDelay(true);
       socket.startHandshake();
+
       String key = base64(UUID.randomUUID().toString().replace("-", "").substring(0, 12));
       StringBuilder request = new StringBuilder();
       request.append("GET ").append(path).append(" HTTP/1.1\r\n");
@@ -213,7 +271,8 @@ public final class QuantaniumEdgeTtsClient {
       socket.getOutputStream().flush();
 
       WebSocketStream stream = new WebSocketStream(socket);
-      if (!stream.readHandshakeResponse()) {
+      String statusLine = stream.readHandshakeResponse();
+      if (statusLine == null) {
         postError(listener, "TTS handshake rejected");
         failed.set(true);
         return;
@@ -231,19 +290,18 @@ public final class QuantaniumEdgeTtsClient {
               + "\"}}}}\r\n";
       stream.sendText(config);
 
-      String escaped = text
-          .replace("&", "&amp;")
-          .replace("<", "&lt;")
-          .replace(">", "&gt;");
+      String escaped = escapeXmlText(text);
       String ssml =
           "X-RequestId:"
               + UUID.randomUUID().toString().replace("-", "")
               + "\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:"
               + timestamp
               + "Z\r\nPath:ssml\r\n\r\n"
-              + "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>"
+              + "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='"
+              + escapeXmlText(locale)
+              + "'>"
               + "<voice name='"
-              + fullVoiceName
+              + escapeXmlText(fullVoiceName)
               + "'><prosody pitch='+0Hz' rate='+0%' volume='+0%'>"
               + escaped
               + "</prosody></voice></speak>";
@@ -253,7 +311,7 @@ public final class QuantaniumEdgeTtsClient {
       while (true) {
         Frame frame = stream.readFrame();
         if (frame.opcode == WebSocketStream.OP_CLOSE) {
-          postError(listener, "TTS stream closed by service");
+          postError(listener, describeCloseFrame(frame.payload));
           failed.set(true);
           return;
         }
@@ -262,15 +320,17 @@ public final class QuantaniumEdgeTtsClient {
           continue;
         }
         if (frame.opcode == WebSocketStream.OP_BINARY) {
+          if (frame.payload.length < 2) {
+            continue;
+          }
           int headerLength = ((frame.payload[0] & 0xFF) << 8) | (frame.payload[1] & 0xFF);
+          int availableHeaders = Math.min(headerLength, frame.payload.length - 2);
           String headers =
-              new String(
-                  frame.payload, 2, Math.min(headerLength, frame.payload.length - 2),
-                  StandardCharsets.US_ASCII);
-          if (headers.contains("Path:audio")) {
+              new String(frame.payload, 2, availableHeaders, StandardCharsets.US_ASCII);
+          if (headers.contains("Path:audio") && 2 + availableHeaders < frame.payload.length) {
             byte[] chunk =
                 java.util.Arrays.copyOfRange(
-                    frame.payload, 2 + headerLength, frame.payload.length);
+                    frame.payload, 2 + availableHeaders, frame.payload.length);
             if (chunk.length > 0) {
               audio.write(chunk);
               byte[] snapshot = chunk.clone();
@@ -289,6 +349,20 @@ public final class QuantaniumEdgeTtsClient {
         failed.set(true);
       }
     }
+  }
+
+  private static String describeCloseFrame(byte[] payload) {
+    if (payload.length < 2) {
+      return "TTS stream closed by service";
+    }
+    int code = ((payload[0] & 0xFF) << 8) | (payload[1] & 0xFF);
+    String reason =
+        payload.length > 2
+            ? new String(payload, 2, payload.length - 2, StandardCharsets.UTF_8)
+            : "";
+    return reason.isEmpty()
+        ? "TTS stream closed (" + code + ")"
+        : "TTS stream closed (" + code + ": " + reason + ")";
   }
 
   private static String edgeTimestamp() {
@@ -340,18 +414,19 @@ public final class QuantaniumEdgeTtsClient {
     static final int OP_PONG = 0xA;
 
     private final SSLSocket mSocket;
-    private final ByteArrayOutputStream mBuffer = new ByteArrayOutputStream();
+    private final SecureRandom mMaskRandom = new SecureRandom();
 
     WebSocketStream(SSLSocket socket) {
       mSocket = socket;
     }
 
-    boolean readHandshakeResponse() throws IOException {
+    @Nullable
+    String readHandshakeResponse() throws IOException {
       ByteArrayOutputStream head = new ByteArrayOutputStream();
       while (true) {
         int value = mSocket.getInputStream().read();
         if (value == -1) {
-          return false;
+          return null;
         }
         head.write(value);
         byte[] bytes = head.toByteArray();
@@ -362,10 +437,13 @@ public final class QuantaniumEdgeTtsClient {
             && bytes[length - 2] == '\r'
             && bytes[length - 1] == '\n') {
           String response = new String(bytes, StandardCharsets.US_ASCII);
-          return response.startsWith("HTTP/1.1 101") || response.startsWith("HTTP/1.0 101");
+          if (response.startsWith("HTTP/1.1 101") || response.startsWith("HTTP/1.0 101")) {
+            return response;
+          }
+          return null;
         }
         if (length > 16384) {
-          return false;
+          return null;
         }
       }
     }
@@ -384,7 +462,7 @@ public final class QuantaniumEdgeTtsClient {
     private void writeFrame(byte[] header, byte[] payload) throws IOException {
       java.io.OutputStream out = mSocket.getOutputStream();
       byte[] mask = new byte[4];
-      new SecureRandom().nextBytes(mask);
+      mMaskRandom.nextBytes(mask);
       int length = payload.length;
       if (length < 126) {
         out.write(new byte[] {header[0], (byte) (0x80 | length)});
@@ -429,6 +507,9 @@ public final class QuantaniumEdgeTtsClient {
           maskKey[i] = (byte) require(in);
         }
       }
+      if (length > 16 * 1024 * 1024) {
+        throw new IOException("TTS frame exceeded 16 MiB cap");
+      }
       byte[] payload = new byte[(int) length];
       int read = 0;
       while (read < payload.length) {
@@ -444,8 +525,6 @@ public final class QuantaniumEdgeTtsClient {
         }
       }
       if (!fin) {
-        // The service sends single-frame messages; treat continuation data as
-        // an append by recursively reading the next frame.
         Frame next = readFrame();
         byte[] merged = new byte[payload.length + next.payload.length];
         System.arraycopy(payload, 0, merged, 0, payload.length);
