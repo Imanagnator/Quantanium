@@ -396,7 +396,8 @@ def cmd_ensure(args) -> None:
                 applied += 1
                 p_idx += 1
                 continue
-            if repairs >= 3:
+            max_repairs = max(5, len(patches) + 2)
+            if repairs >= max_repairs:
                 _diag_note(diag_dir,
                            f'=== FATAL {name}: neither applied nor applicable '
                            f'after {repairs} repair rounds; forward stderr: '

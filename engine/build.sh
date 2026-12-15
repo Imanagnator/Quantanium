@@ -64,6 +64,11 @@ DEPOT_TOOLS_DIR="$CHROMIUM_ROOT/depot_tools"
 mkdir -p "$CHROMIUM_ROOT" "$CHROMIUM_ROOT/.vpython" "$CHROMIUM_ROOT/.cipd" \
          "$CHROMIUM_ROOT/.tmp" "$CHROMIUM_ROOT/.cache" "$RELEASE_DIR" "$DIAG_DIR"
 
+# Remove any compile-ok.mark carried over inside a restored checkpoint BEFORE
+# patch refresh / gn gen / compilation so an early deterministic failure can
+# never be misclassified by Auto-Resume as a packaging failure.
+rm -f "$DIAG_DIR/compile-ok.mark"
+
 export VPYTHON_VIRTUALENV_ROOT="$CHROMIUM_ROOT/.vpython"
 export CIPD_CACHE_DIR="$CHROMIUM_ROOT/.cipd"
 export TMPDIR="$CHROMIUM_ROOT/.tmp"
@@ -273,32 +278,16 @@ else
     python3 "$SCRIPT_DIR/refresh.py" copy --label bridge "$SCRIPT_DIR/bridge" "$SRC_DIR/quantanium/bridge"
     python3 "$SCRIPT_DIR/refresh.py" copy --label defaults "$SCRIPT_DIR/defaults" "$SRC_DIR/quantanium/defaults"
     python3 "$SCRIPT_DIR/refresh.py" copy --label ui "$SCRIPT_DIR/ui" "$SRC_DIR/quantanium/ui"
-    if [ -d "$CACHE_DIR" ]; then
-        python3 "$SCRIPT_DIR/refresh.py" refresh \
-            --src "$SRC_DIR" --cache "$CACHE_DIR" "$SCRIPT_DIR/patches"
-    else
-        # Checkpoints pack only src/ (see pack-checkpoint.sh), so a restored
-        # tree may have no pristine snapshot cache. Patch state is guaranteed
-        # idempotently instead: every already-applied patch reverse-checks
-        # clean, and anything new (e.g. a lint-suppression patch added after
-        # the failure this run resumes from) forward-applies onto the tree.
-        #
-        # Since run 49149354497 the restored tree can also have DRIFTED away
-        # from base+patches during a previous stage's compile (observed as
-        # 0015 being "neither already applied nor applicable" within seconds
-        # of every resume, five runs in a row). ensure is therefore repair-
-        # capable: drifted paths are rebuilt from pristine content (snapshot
-        # cache, the pinned upstream tag on Googlesource, or a GNU-patch
-        # fuzz peel for text), the discarded drift is captured under diag/
-        # for postmortem, and a successful run seeds the pristine cache for
-        # future resumes.
-        python3 "$SCRIPT_DIR/refresh.py" ensure \
-            --src "$SRC_DIR" \
-            --cache "$CACHE_DIR" \
-            --diag-dir "$CHROMIUM_ROOT/diag" \
-            --upstream-tag "$(cat "$SCRIPT_DIR/chromium.pin")" \
-            "$SCRIPT_DIR/patches"
-    fi
+    # Always use idempotent repair-capable ensure on resume: a checkpoint's
+    # .quantanium-pristine cache may predate newly added patches (e.g.
+    # 0024-0030 on a b15 checkpoint), in which case cmd_refresh would seed
+    # already-patched live files as "pristine" and crash applying them twice.
+    python3 "$SCRIPT_DIR/refresh.py" ensure \
+        --src "$SRC_DIR" \
+        --cache "$CACHE_DIR" \
+        --diag-dir "$CHROMIUM_ROOT/diag" \
+        --upstream-tag "$(cat "$SCRIPT_DIR/chromium.pin")" \
+        "$SCRIPT_DIR/patches"
     stamp_quantanium_build_tag
     if write_gn_args || [ ! -f "$SRC_DIR/out/Default/build.ninja" ]; then
         (cd "$SRC_DIR" && gn gen out/Default)
