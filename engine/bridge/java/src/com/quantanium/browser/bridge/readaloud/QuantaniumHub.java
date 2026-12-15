@@ -71,9 +71,9 @@ public final class QuantaniumHub {
             () -> buildReadAloudRow(activity)));
 
     panel.addView(
-        buildRow(
+        buildTextRow(
             activity,
-            R.string.quantanium_voice_row,
+            "Read Aloud voices",
             0,
             () -> showVoicePicker(activity)));
 
@@ -389,6 +389,12 @@ public final class QuantaniumHub {
 
   private static View buildRow(
       Activity activity, int labelRes, int iconRes, Runnable action) {
+    return buildTextRow(activity, activity.getString(labelRes), iconRes, action);
+  }
+
+  @SuppressWarnings("SetTextI18n")
+  private static View buildTextRow(
+      Activity activity, String labelText, int iconRes, Runnable action) {
     LinearLayout row = new LinearLayout(activity);
     row.setOrientation(LinearLayout.HORIZONTAL);
     row.setGravity(Gravity.CENTER_VERTICAL);
@@ -414,7 +420,7 @@ public final class QuantaniumHub {
       }
     }
     TextView label = new TextView(activity);
-    label.setText(labelRes);
+    label.setText(labelText);
     label.setTextSize(16);
     row.addView(
         label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
