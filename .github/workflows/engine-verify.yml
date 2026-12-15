@@ -70,6 +70,7 @@ jobs:
         run: |
           set -euo pipefail
           bash -n engine/build.sh engine/apply.sh engine/lib.sh \
+            engine/tools/verify_apk_emulator.sh \
             .github/scripts/checkpoint-slot.sh .github/scripts/pack-checkpoint.sh
           python3 -m py_compile engine/refresh.py \
             engine/tools/check_patches.py engine/tools/check_java_imports.py \

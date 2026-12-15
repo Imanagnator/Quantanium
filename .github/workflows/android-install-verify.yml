@@ -1,0 +1,96 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Android Install Verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_tag:
+        description: 'Release tag of target APK to test (empty = latest published release)'
+        required: false
+        default: ''
+      prev_tag:
+        description: 'Optional earlier release tag to test clean + in-place upgrade path (e.g. v1.1.5-b13-r49134019351-debug)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify-install:
+    name: Real Android Emulator Install Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download target release APK(s)
+        id: dl
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          APK_TAG: ${{ inputs.apk_tag }}
+          PREV_TAG: ${{ inputs.prev_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p verify-apks
+          if [ -z "$APK_TAG" ]; then
+            APK_TAG=$(gh api "/repos/${REPO}/releases?per_page=10" --jq '.[0].tag_name')
+          fi
+          echo "Downloading target APK from release: $APK_TAG"
+          gh release download "$APK_TAG" --repo "$REPO" --pattern 'Quantanium-*.apk' --dir verify-apks/target
+          TARGET_APK=$(ls verify-apks/target/Quantanium-*.apk | head -n1)
+          echo "target_apk=$TARGET_APK" >> "$GITHUB_OUTPUT"
+          echo "apk_tag=$APK_TAG" >> "$GITHUB_OUTPUT"
+
+          PREV_APK=""
+          if [ -n "$PREV_TAG" ]; then
+            echo "Downloading previous APK from release: $PREV_TAG"
+            gh release download "$PREV_TAG" --repo "$REPO" --pattern 'Quantanium-*.apk' --dir verify-apks/prev
+            PREV_APK=$(ls verify-apks/prev/Quantanium-*.apk | head -n1)
+          fi
+          echo "prev_apk=$PREV_APK" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure KVM permissions
+        shell: bash
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm || true
+          fi
+
+      - name: Boot Android 15 Emulator & run adb install checks
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 6G
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            EXTRA_ARGS=""
+            if [ -n "${{ steps.dl.outputs.prev_apk }}" ]; then
+              EXTRA_ARGS="--prev-apk ${{ steps.dl.outputs.prev_apk }}"
+            fi
+            # shellcheck disable=SC2086
+            bash engine/tools/verify_apk_emulator.sh \
+              --apk "${{ steps.dl.outputs.target_apk }}" \
+              $EXTRA_ARGS \
+              --log-out "emulator-verify-logs"
+
+      - name: Upload emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-verify-${{ steps.dl.outputs.apk_tag }}
+          path: emulator-verify-logs/
+          if-no-files-found: ignore
