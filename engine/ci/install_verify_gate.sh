@@ -78,15 +78,65 @@ APK_SHA="$(sha256sum "$APK_PATH" | awk '{print $1}')"
 log "APK SHA-256    : $APK_SHA"
 
 # ------------------------------------------------------------- toolchain ----
+# Runner images drift: GitHub's ubuntu-24.04 image stopped shipping the
+# Android emulator, which is what silently killed the first b17 gate run
+# (run 49519466317) before a single Android check had executed. The gate is
+# therefore self-provisioning: it bootstraps cmdline-tools from
+# dl.google.com when absent, and installs any missing SDK component
+# (emulator, platform-tools) with the sdkmanager that comes with them. The
+# final existence check below still hard-fails: the gate never RUNS on a
+# half-broken environment, and never marks a build installable without the
+# real tools it needs.
 ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
 SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 AVDM="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
 EMU="$ANDROID_HOME/emulator/emulator"
 ADB="$ANDROID_HOME/platform-tools/adb"
 export ADB
-for t in "$SDKM" "$AVDM" "$EMU" "$ADB"; do
-    [ -x "$t" ] || die "missing Android tool at $t — install-gate environment is broken"
+
+if [ ! -x "$SDKM" ]; then
+    log "cmdline-tools missing at $SDKM — bootstrapping from dl.google.com..."
+    mkdir -p "$ANDROID_HOME/cmdline-tools"
+    CTL_ZIP="$ANDROID_HOME/cmdline-tools.zip"
+    if ! curl -fsSL --retry 3 -o "$CTL_ZIP" \
+            "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"; then
+        die "could not download Android cmdline-tools — install-gate environment cannot be provisioned"
+    fi
+    unzip -q "$CTL_ZIP" -d "$ANDROID_HOME/.ctl-tmp" \
+        || die "cmdline-tools archive could not be extracted"
+    mv "$ANDROID_HOME/.ctl-tmp/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+    rm -rf "$ANDROID_HOME/.ctl-tmp" "$CTL_ZIP"
+    log "cmdline-tools bootstrapped."
+fi
+
+# sdkmanager (cmdline-tools 11+) needs a Java 17+ runtime; runner images ship
+# several JDKs and the default on PATH may be older — prefer an explicit
+# modern JDK so provisioning can never fail on a class-version error.
+for JV in "$JAVA_HOME_21_X64" "$JAVA_HOME_17_X64" "$JAVA_HOME"; do
+    if [ -n "$JV" ] && [ -x "$JV/bin/java" ]; then
+        export JAVA_HOME="$JV"
+        PATH="$JV/bin:$PATH"
+        break
+    fi
 done
+
+PROV_PKGS=()
+[ -x "$EMU" ] || PROV_PKGS+=("emulator")
+[ -x "$ADB" ] || PROV_PKGS+=("platform-tools")
+if [ "${#PROV_PKGS[@]}" -gt 0 ]; then
+    log "runner image lacks: ${PROV_PKGS[*]} — provisioning via sdkmanager..."
+    yes | "$SDKM" --licenses > /dev/null 2>&1 || true
+    if ! SDKM_PROV_OUT="$(yes | "$SDKM" "${PROV_PKGS[@]}" 2>&1)"; then
+        log "sdkmanager provisioning output: $(printf '%s' "$SDKM_PROV_OUT" | tail -n 3 | tr '\n' ' ')"
+        die "sdkmanager could not install ${PROV_PKGS[*]} — install-gate environment cannot be provisioned"
+    fi
+    log "provisioned: ${PROV_PKGS[*]}"
+fi
+
+for t in "$SDKM" "$AVDM" "$EMU" "$ADB"; do
+    [ -x "$t" ] || die "missing Android tool at $t even after provisioning — install-gate environment is broken"
+done
+log "toolchain ok: $("$EMU" -version 2>/dev/null | head -n1 || echo 'emulator')"
 
 [ -e /dev/kvm ] || die "/dev/kvm not available on this runner — cannot boot Android; gate refuses to guess"
 log "KVM available."
@@ -108,15 +158,21 @@ for IMG in "system-images;android-36;google_apis;x86_64" \
         continue
     fi
     log "  installing image (may download ~1-2 GB)..."
-    yes | "$SDKM" "$IMG" > /dev/null 2>&1 || { log "  sdkmanager failed; skipping"; continue; }
+    if ! SDKM_IMG_OUT="$(yes | "$SDKM" "$IMG" 2>&1)"; then
+        log "  sdkmanager failed; skipping — reason: $(printf '%s' "$SDKM_IMG_OUT" | tail -n 3 | tr '\n' ' ')"
+        continue
+    fi
 
-    "$AVDM" create avd -n gate -k "$IMG" --force > /dev/null 2>&1 \
-        || { log "  avdmanager failed for $IMG; skipping"; continue; }
+    if ! AVDM_OUT="$($AVDM create avd -n gate -k "$IMG" --force 2>&1)"; then
+        log "  avdmanager failed for $IMG; skipping — reason: $(printf '%s' "$AVDM_OUT" | tail -n 2 | tr '\n' ' ')"
+        continue
+    fi
 
     log "  booting emulator..."
+    EMU_LOG="$ART_DIR/emulator-boot.log"
     "$EMU" -avd gate -no-window -no-audio -no-boot-anim -no-snapshot \
            -gpu swiftshader_indirect -memory 3072 -cores 4 -accel on \
-           > /dev/null 2>&1 &
+           > "$EMU_LOG" 2>&1 &
     EMU_PID=$!
 
     BOOTED=""
@@ -127,6 +183,8 @@ for IMG in "system-images;android-36;google_apis;x86_64" \
     done
     if [ -z "$BOOTED" ]; then
         log "  emulator did not reach boot_completed in 450 s; trying next image"
+        log "  emulator output tail: $(tail -n 5 "$EMU_LOG" 2>/dev/null | tr '\n' ' ' || echo 'none')"
+        tail -n 20 "$EMU_LOG" >> "$OUT_TXT" 2>/dev/null || true
         "$ADB" -s emulator-5554 emu kill >/dev/null 2>&1 || true
         kill "$EMU_PID" >/dev/null 2>&1 || true
         wait "$EMU_PID" 2>/dev/null || true
