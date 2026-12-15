@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
 # engine/ci/install_verify_gate.sh — the permanent installability gate.
 #
 # Boots a real Android system (KVM emulator), installs the packaged APK
@@ -21,6 +23,8 @@ ART_DIR="${1:-${GATE_DIR:-gate-dist}}"
 SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
 OUT_JSON="$ART_DIR/install-verification.json"
 OUT_TXT="$ART_DIR/install-verification.txt"
+UPGRADE_STATUS="not-run"
+UPGRADE_REASON=""
 
 : > "$OUT_TXT"
 
@@ -194,11 +198,123 @@ if [ "$VERDICT" = "INSTALL_OK" ]; then
     fi
 fi
 
+# -------------------------------------------------------------- upgrade ----
+# The upgrade-path proof: the device-side failure the b16 release hit was an
+# in-place UPDATE problem (cross-signature or downgrade refusals), which a
+# fresh-install test can never reproduce. So after proving a clean install,
+# this gate ALSO installs the previous published release's APK and then
+# installs THIS build over it — the exact user path. A failure here is a
+# hard gate failure: a build that cannot update over the last release must
+# not ship.
+if [ "$VERDICT" = "INSTALL_OK" ] && command -v gh >/dev/null 2>&1 && [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_REPOSITORY:-}" ]; then
+    export GATE_PKG="$PKG"
+    log "upgrade path: searching for the previous published release (package $PKG)..."
+    PREV_APK=""
+    PREV_TAG=""
+    PREV_SELECTION="$(python3 - "$ART_DIR/metadata.json" <<'PY'
+import json, os, subprocess, sys
+
+cur_meta_path = sys.argv[1]
+cur_meta = {}
+if os.path.isfile(cur_meta_path):
+    cur_meta = json.load(open(cur_meta_path))
+cur_pkg = cur_meta.get("package") or os.environ.get("GATE_PKG", "")
+cur_code = int(cur_meta.get("version_code") or 0)
+
+repo = os.environ.get("GITHUB_REPOSITORY", "")
+try:
+    rel = json.loads(subprocess.check_output(
+        ["gh", "api", f"repos/{repo}/releases?per_page=100"], timeout=120))
+except Exception as exc:
+    print(json.dumps({"skip": f"could not list releases: {exc}"}))
+    raise SystemExit
+
+for r in rel:
+    if r.get("draft"):
+        continue
+    meta_asset = next((a for a in r.get("assets", []) if a["name"] == "metadata.json"), None)
+    apk_asset = next((a for a in r.get("assets", [])
+                      if a["name"].startswith("Quantanium-") and a["name"].endswith(".apk")), None)
+    if not meta_asset or not apk_asset:
+        continue
+    try:
+        meta = json.loads(subprocess.check_output(
+            ["gh", "api", "-H", "Accept: application/octet-stream", meta_asset["url"]],
+            timeout=120))
+    except Exception:
+        continue
+    if meta.get("package") != cur_pkg:
+        continue
+    if int(meta.get("version_code") or 0) >= cur_code and cur_code > 0:
+        continue  # same build re-run or a newer published build; keep looking back
+    print(json.dumps({
+        "tag": r["tag_name"],
+        "apk_url": apk_asset["url"],
+        "apk_name": apk_asset["name"],
+        "code": meta.get("version_code"),
+    }))
+    raise SystemExit
+print(json.dumps({"skip": "no previous release with matching package and a lower version_code"}))
+PY
+)"
+    PREV_TAG="$(printf '%s' "$PREV_SELECTION" | python3 -c "import json,sys;print(json.load(sys.stdin).get('tag',''))" 2>/dev/null || true)"
+    if [ -z "$PREV_TAG" ]; then
+        UPGRADE_STATUS="skipped"
+        UPGRADE_REASON="$(printf '%s' "$PREV_SELECTION" | python3 -c "import json,sys;print(json.load(sys.stdin).get('skip','no previous release'))" 2>/dev/null || echo "no previous release")"
+        log "upgrade path: SKIPPED — $UPGRADE_REASON"
+    else
+        PREV_APK_URL="$(printf '%s' "$PREV_SELECTION" | python3 -c "import json,sys;print(json.load(sys.stdin)['apk_url'])")"
+        PREV_APK_NAME="$(printf '%s' "$PREV_SELECTION" | python3 -c "import json,sys;print(json.load(sys.stdin)['apk_name'])")"
+        log "upgrade path: previous release $PREV_TAG ($PREV_APK_NAME); downloading..."
+        set +e
+        gh api -H "Accept: application/octet-stream" "$PREV_APK_URL" > "$ART_DIR/prev-release.apk" 2>>"$OUT_TXT"
+        PREV_DL_RC=$?
+        set -e
+        if [ "$PREV_DL_RC" -ne 0 ] || [ ! -s "$ART_DIR/prev-release.apk" ]; then
+            UPGRADE_STATUS="skipped"
+            UPGRADE_REASON="could not download previous release APK (rc=$PREV_DL_RC)"
+            log "upgrade path: SKIPPED — $UPGRADE_REASON"
+        else
+            log "upgrade path: installing previous release $PREV_TAG as the baseline..."
+            set +e
+            PREV_OUT="$("$ADB" install -r -t "$ART_DIR/prev-release.apk" 2>&1)"
+            PREV_RC=$?
+            set -e
+            printf '%s\n' "$PREV_OUT" >> "$OUT_TXT"
+            if [ "$PREV_RC" -ne 0 ]; then
+                UPGRADE_STATUS="skipped"
+                UPGRADE_REASON="previous release APK itself did not install (rc=$PREV_RC): $(printf '%s' "$PREV_OUT" | tail -n1)"
+                log "upgrade path: SKIPPED — $UPGRADE_REASON"
+            else
+                log "upgrade path: installing THIS build over the previous release (the exact user update path)..."
+                set +e
+                UP_OUT="$("$ADB" install -r -t "$APK_PATH" 2>&1)"
+                UP_RC=$?
+                set -e
+                printf '%s\n' "$UP_OUT" >> "$OUT_TXT"
+                if [ "$UP_RC" -eq 0 ] && [ -n "$("$ADB" shell pm path "$PKG" 2>/dev/null | tr -d '\r' || true)" ]; then
+                    UPGRADE_STATUS="passed"
+                    UPGRADE_REASON="in-place update over $PREV_TAG succeeded on a live Android system"
+                    log "upgrade path: PASSED — $UPGRADE_REASON"
+                else
+                    UPGRADE_STATUS="failed"
+                    UPGRADE_REASON="$(printf '%s' "$UP_OUT" | tail -n1)"
+                    log "upgrade path: FAILED — the build refuses to update over the previous release: $UPGRADE_REASON"
+                fi
+            fi
+        fi
+    fi
+elif [ "$VERDICT" = "INSTALL_OK" ]; then
+    UPGRADE_STATUS="skipped"
+    UPGRADE_REASON="gh/GITHUB_TOKEN unavailable in this environment"
+    log "upgrade path: SKIPPED — $UPGRADE_REASON"
+fi
+
 "$ADB" logcat -d 2>/dev/null | tail -n 80 >> "$OUT_TXT" || true
 
-python3 - "$OUT_JSON" "$VERDICT" "$REASON" "$APK_BASENAME" "$APK_SHA" "$PKG" "$BOOT_OK" "$LAUNCH" <<'PY'
+python3 - "$OUT_JSON" "$VERDICT" "$REASON" "$APK_BASENAME" "$APK_SHA" "$PKG" "$BOOT_OK" "$LAUNCH" "$UPGRADE_STATUS" "$UPGRADE_REASON" <<'PY'
 import json, sys
-out, verdict, reason, apk, sha, pkg, image, launch = sys.argv[1:9]
+out, verdict, reason, apk, sha, pkg, image, launch, upgrade, upgrade_why = sys.argv[1:11]
 json.dump({
     "verdict": verdict,
     "reason": reason,
@@ -207,6 +323,8 @@ json.dump({
     "package": pkg,
     "guest_image": image,
     "launch_smoke": launch,
+    "upgrade_path": upgrade,
+    "upgrade_detail": upgrade_why,
 }, open(out, "w"), indent=2)
 PY
 
@@ -223,6 +341,7 @@ set_output installable "$([ "$VERDICT" = "INSTALL_OK" ] && echo true || echo fal
     echo "| \`adb install -r -t\` | $( [ "$VERDICT" = "INSTALL_OK" ] && echo "**PASSED**" || echo "**FAILED**" ) |"
     echo "| package registered | \`$PKG\` |"
     echo "| launch smoke | \`$LAUNCH\` (reported, not gating) |"
+    echo "| upgrade path (prev release → this build) | \`$UPGRADE_STATUS\`$( [ -n "$UPGRADE_REASON" ] && printf ' — %s' "$UPGRADE_REASON" )$( [ "$UPGRADE_STATUS" = "failed" ] && echo ' — **GATING: failed**' ) |"
     echo "| APK | \`$APK_BASENAME\` |"
     echo ""
     if [ "$VERDICT" != "INSTALL_OK" ]; then
@@ -234,5 +353,6 @@ set_output installable "$([ "$VERDICT" = "INSTALL_OK" ] && echo true || echo fal
 } >> "$SUMMARY"
 
 [ "$VERDICT" = "INSTALL_OK" ] || die "APK did not install on a live Android system: $REASON"
+[ "$UPGRADE_STATUS" != "failed" ] || die "APK refuses to UPDATE over the previous published release (the exact device failure users saw): $UPGRADE_REASON"
 log "VERDICT: the APK installs on a live Android system. Build may proceed to publish."
 exit 0

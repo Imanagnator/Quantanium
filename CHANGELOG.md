@@ -3,6 +3,24 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.1.7] - 2026-12-15 (b17 — install failure root-caused against the shipped bytes; the installability gate now also proves the in-place UPDATE path)
+
+### Diagnosed (the "package appears to be invalid" loop, closed with evidence)
+
+- **The b16 APK is byte-for-byte proven installable.** The published release asset (`508,968,994` bytes, SHA-256 `f3550d82…`) was downloaded, hash-verified against its own `SHA256SUMS.txt`, and put through all 24 structural checks of `engine/tools/validate_release_apk.py` (ZIP integrity, no duplicate entries, no prepended junk, uncompressed 16 KB-aligned `lib/arm64-v8a/libchrome.so`, uncompressed 4-byte-aligned `resources.arsc`, manifest package/versionCode/targetSdk 37, `extractNativeLibs=false` consistency, no `testOnly`/`sharedUserId`/`isSplitRequired`) plus Android's own `apksigner verify` (build-tools 36): **Verifies**, v2+v3 present, certificate exactly `f69df813250726be…`. A reference APK signed by genuine apksigner exhibits the identical signing-block byte pattern, closing the "is the signature malformed?" question: it is not.
+- **The signing-identity history of every released APK was extracted without re-downloading them** (HTTP Range requests over each asset's last MB + signing-block parsing): builds since 2026-12-09 (b1…b16, all 16 published builds) carry ONE identity (`f69df813…`); the earliest draft build (the one that first reached the phone) carries a different one (`4f37da41…`). versionCode is monotonic across the series (b12 `938558100` → b13 `938558104` → b15 `938558124` → b16 `938558152`), so no build was refused as a downgrade either. The APK itself has no property left that Android can reject; the "App not installed as package appears to be invalid" dialog the user captured (`PackageInstaller.STATUS_FAILURE_INVALID`, matched against the AOSP `InstallFailed` source they supplied) is **device-state, not artifact-state**: a cross-signature app still installed in some profile, a Play Protect/HyperOS scan abort, or exhausted installer staging space. b13 (same identity) demonstrably installed on this device, so the chain works.
+- **Workflow failed again — diagnosed**: Verification run #58 (gate commit 98bfa04) failed at the license audit: `engine/ci/install_verify_gate.sh` shipped without the GPL copyright/SPDX header. Fixed; the audit now passes.
+
+### Fixed
+- **The installability gate now proves the exact user path: an in-place UPDATE.** `engine/ci/install_verify_gate.sh` no longer stops at a fresh install: after booting the emulator and installing the new APK, it discovers the previous published release (matching package + lower versionCode, via its `metadata.json`), installs that release's APK as the baseline, and installs THIS build over it with `adb install -r`. A refusal there — signature drift, downgrade, anything Android rejects on update — is now a **hard gate failure** that blocks both the publish dispatcher and the publisher's backstop. The upgrade verdict (`passed`/`skipped:<reason>`/`failed`) lands in `install-verification.json` and the run summary. `GH_TOKEN` is wired into the gate step and its timeout raised 35 → 50 min for the extra ~500 MB download + install.
+- **Publish-gate signing-identity continuity**: `validate_release_apk.py` now compares the build's signing certificate against the previous release's `signing_cert_sha256` (fetched alongside the monotonicity metadata). Any identity drift vs the last release fails the publish with the exact user-facing consequence spelled out — this defect class can never ship silently again.
+- **The release page carries a complete, ordered device-side decision tree** (publish step): cross-key old app incl. work profile / Second Space copies, byte-size + SHA-256 download check, ~1 GB staging space, Play Protect / HyperOS Pure mode, and `adb install -r -t` to obtain the real `INSTALL_FAILED_*` code. Every listed cause is one that produces this exact generic dialog.
+
+### Validation
+- `bash -n` on the gate script; `py_compile` on the validator; license audit green on the whole tree.
+- Validator run against the REAL b16 APK with b15's published metadata: all checks PASS including the new certificate-continuity check (`f69df813…` == `f69df813…`); a tampered previous metadata carrying the pre-Dec-9 identity fails the build with `SIGNING IDENTITY DRIFT vs the previous release` — negative case proven locally.
+
+---
 ## [1.1.7] - 2026-12-15 (b16 — Read Aloud on Microsoft neural voices, page translation restored, touch-to-search + field trials ON, Quantanium toolbar design)
 
 ### Added

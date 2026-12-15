@@ -526,7 +526,12 @@ def validate(apk: str, mode: str, metadata_path: str,
                   f"metadata version_name present ({meta.get('version_name')})",
                   "metadata version_name missing")
 
-    # 7. monotonicity against the previous published release
+    # 7. monotonicity + signing-identity continuity against the previous
+    # published release. The version_code check refuses accidental downgrades;
+    # the certificate check refuses ANY signing-identity drift — the exact
+    # defect class that made every post-2026-12-09 build refuse to update over
+    # the pre-Dec-9 install ("App not installed as package appears to be
+    # invalid" on the device).
     if prev_metadata_path and os.path.isfile(prev_metadata_path):
         try:
             with open(prev_metadata_path, encoding="utf-8") as f:
@@ -543,6 +548,23 @@ def validate(apk: str, mode: str, metadata_path: str,
                       "package unchanged from previous release",
                       "package changed vs previous release — existing installs "
                       "will not update in place")
+            prev_cert = (prev.get("signing_cert_sha256") or "").lower()
+            if prev_cert:
+                actual_cert = ""
+                try:
+                    pairs2 = parse_signing_block(data)
+                    found = signing_block_certs(pairs2.get(SIGNATURE_SCHEME_V2, b"")) or \
+                        signing_block_certs(pairs2.get(SIGNATURE_SCHEME_V3, b""))
+                    actual_cert = found[0].lower() if found else ""
+                except ValueError:
+                    actual_cert = ""
+                rep.check(bool(actual_cert) and actual_cert == prev_cert,
+                          f"signing certificate continues the previous release's "
+                          f"identity ({prev_cert[:16]}...)",
+                          "SIGNING IDENTITY DRIFT vs the previous release: every "
+                          "user updating in place would be refused with 'App not "
+                          f"installed as package appears to be invalid'. previous "
+                          f"{prev_cert}, this build {actual_cert}")
         except (ValueError, json.JSONDecodeError) as exc:
             rep.fail(f"previous metadata unreadable: {exc}")
 

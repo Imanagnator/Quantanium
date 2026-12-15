@@ -172,7 +172,7 @@ jobs:
     # released — this is the b16 fix, hardcoded.
     if: ${{ !cancelled() && needs.build-1.result == 'success' && needs.build-1.outputs.finished == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 50
     outputs:
       installable: ${{ steps.gate.outputs.installable }}
       ran: ${{ steps.gate.outputs.ran }}
@@ -188,6 +188,7 @@ jobs:
         id: gate
         env:
           GATE_DIR: ${{ github.workspace }}/gate-dist
+          GH_TOKEN: ${{ github.token }}
         run: |
           bash engine/ci/install_verify_gate.sh
       - name: Upload install-verification report
