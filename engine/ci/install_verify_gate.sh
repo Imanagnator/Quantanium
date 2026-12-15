@@ -155,11 +155,22 @@ for t in "$SDKM" "$AVDM" "$EMU" "$ADB"; do
 done
 log "toolchain ok: $("$EMU" -version 2>/dev/null | head -n1 || echo 'emulator')"
 
-[ -e /dev/kvm ] || die "/dev/kvm not available on this runner — cannot boot Android; gate refuses to guess"
+if [ -e /dev/kvm ] && [ ! -w /dev/kvm ] && command -v sudo >/dev/null 2>&1; then
+    sudo chmod 666 /dev/kvm || true
+fi
+[ -w /dev/kvm ] || die "/dev/kvm not writable on this runner — cannot boot Android; gate refuses to guess"
 log "KVM available."
 
 sdkm --licenses >/dev/null 2>&1 \
     || log "license pre-acceptance failed (rc=$?) — continuing; the image install will surface any real error"
+
+"$ADB" start-server >/dev/null 2>&1 || true
+AVD_DEV="$("$AVDM" list device -c 2>/dev/null | grep -E '^(pixel_6|pixel|medium_phone)$' | head -n1 || true)"
+AVD_DEV_ARGS=()
+if [ -n "$AVD_DEV" ]; then
+    AVD_DEV_ARGS=(-d "$AVD_DEV")
+    log "AVD device profile: $AVD_DEV"
+fi
 
 # ------------------------------------------------- image chain + install ----
 # Prefer the newest Android the chain offers (Android 16 = API 36, closest to
@@ -190,32 +201,50 @@ for IMG in "system-images;android-36;google_apis;x86_64" \
         continue
     fi
 
-    if ! AVDM_OUT="$($AVDM create avd -n gate -k "$IMG" --force 2>&1)"; then
-        log "  avdmanager failed for $IMG; skipping — reason: $(printf '%s' "$AVDM_OUT" | tail -n 2 | tr '\n' ' ')"
+    # Pass an explicit device profile and an answer on stdin via here-string:
+    # cmdline-tools avdmanager crashes with Range [0, 0 + -1) out of bounds for
+    # length 256 if it prompts "[no]" on a closed stdin without SIGPIPE issues.
+    if ! AVDM_OUT="$("$AVDM" create avd -n gate -k "$IMG" "${AVD_DEV_ARGS[@]}" --force <<< $'no\n' 2>&1)"; then
+        log "  avdmanager failed for $IMG; skipping — reason: $(printf '%s' "$AVDM_OUT" | tail -n 3 | tr '\n' ' ')"
         continue
+    fi
+
+    AVD_INI="$HOME/.android/avd/gate.avd/config.ini"
+    if [ -f "$AVD_INI" ]; then
+        sed -i '/^disk\.dataPartition\.size=/d;/^hw\.ramSize=/d' "$AVD_INI"
+        {
+            echo "disk.dataPartition.size=6144M"
+            echo "hw.ramSize=4096"
+        } >> "$AVD_INI"
     fi
 
     log "  booting emulator..."
     EMU_LOG="$ART_DIR/emulator-boot.log"
     "$EMU" -avd gate -no-window -no-audio -no-boot-anim -no-snapshot \
-           -gpu swiftshader_indirect -memory 3072 -cores 4 -accel on \
+           -gpu swiftshader_indirect -memory 4096 -partition-size 6144 -cores 4 -accel on \
            > "$EMU_LOG" 2>&1 &
     EMU_PID=$!
 
     BOOTED=""
     for _ in $(seq 1 90); do
+        if ! kill -0 "$EMU_PID" 2>/dev/null; then
+            log "  emulator process exited early during boot"
+            break
+        fi
         B="$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
         if [ "$B" = "1" ]; then BOOTED="1"; break; fi
         sleep 5
     done
     if [ -z "$BOOTED" ]; then
-        log "  emulator did not reach boot_completed in 450 s; trying next image"
+        log "  emulator did not reach boot_completed; trying next image"
         log "  emulator output tail: $(tail -n 5 "$EMU_LOG" 2>/dev/null | tr '\n' ' ' || echo 'none')"
         tail -n 20 "$EMU_LOG" >> "$OUT_TXT" 2>/dev/null || true
         "$ADB" -s emulator-5554 emu kill >/dev/null 2>&1 || true
         kill "$EMU_PID" >/dev/null 2>&1 || true
         wait "$EMU_PID" 2>/dev/null || true
         EMU_PID=""
+        IMG_API="$(printf '%s' "$IMG" | cut -d';' -f2)"
+        rm -rf "$ANDROID_HOME/system-images/$IMG_API" 2>/dev/null || true
         continue
     fi
     log "  booted."
@@ -223,6 +252,7 @@ for IMG in "system-images;android-36;google_apis;x86_64" \
     ABILIST="$("$ADB" shell getprop ro.product.cpu.abilist 2>/dev/null | tr -d '\r' || true)"
     ANDROID_REL="$("$ADB" shell getprop ro.build.version.release 2>/dev/null | tr -d '\r' || true)"
     log "  guest Android $ANDROID_REL, abilist: $ABILIST"
+    "$ADB" shell df -h /data 2>/dev/null >> "$OUT_TXT" || true
     case ",$ABILIST," in
         *,arm64-v8a,*) BOOT_OK="$IMG" ;;
         *)
@@ -231,6 +261,8 @@ for IMG in "system-images;android-36;google_apis;x86_64" \
             kill "$EMU_PID" >/dev/null 2>&1 || true
             wait "$EMU_PID" 2>/dev/null || true
             EMU_PID=""
+            IMG_API="$(printf '%s' "$IMG" | cut -d';' -f2)"
+            rm -rf "$ANDROID_HOME/system-images/$IMG_API" 2>/dev/null || true
             continue
             ;;
     esac
@@ -239,9 +271,11 @@ done
 
 [ -n "$BOOT_OK" ] || die "no emulator image with ARM64 translation could be booted — install gate cannot run; the build is NOT marked installable"
 
-log "installing $APK_BASENAME through the real Android PackageManager..."
+log "installing $APK_BASENAME through the real Android PackageManager (clean install, no -t)..."
+"$ADB" uninstall "$PKG" >/dev/null 2>&1 || true
+"$ADB" logcat -c >/dev/null 2>&1 || true
 set +e
-INSTALL_OUT="$("$ADB" install -r -t "$APK_PATH" 2>&1)"
+INSTALL_OUT="$("$ADB" install "$APK_PATH" 2>&1)"
 INSTALL_RC=$?
 set -e
 printf '%s\n' "$INSTALL_OUT" >> "$OUT_TXT"
@@ -250,7 +284,7 @@ log "adb install exit code: $INSTALL_RC"
 VERDICT="INSTALL_FAILED"
 REASON="$(printf '%s' "$INSTALL_OUT" | tail -n1)"
 
-if [ "$INSTALL_RC" -eq 0 ]; then
+if [ "$INSTALL_RC" -eq 0 ] && printf '%s' "$INSTALL_OUT" | grep -q "Success"; then
     VERDICT="INSTALL_OK"
     PATH_OUT="$("$ADB" shell pm path "$PKG" 2>/dev/null | tr -d '\r' || true)"
     if [ -z "$PATH_OUT" ]; then
@@ -258,9 +292,12 @@ if [ "$INSTALL_RC" -eq 0 ]; then
         REASON="adb install exited 0 but pm path $PKG returned nothing"
     else
         log "package present at: $PATH_OUT"
-        "$ADB" shell dumpsys package "$PKG" 2>/dev/null | grep -m1 -E "versionName|versionCode" >> "$OUT_TXT" || true
+        "$ADB" shell dumpsys package "$PKG" 2>/dev/null | grep -m2 -E "versionName|versionCode" >> "$OUT_TXT" || true
     fi
 fi
+"$ADB" logcat -d -v threadtime 2>/dev/null \
+    | grep -iE 'PackageManager|PackageInstaller|ParsingPackage|ApkSignature|NativeHelper|ApkAssets|installd|quantanium' \
+    | tail -n 150 > "$ART_DIR/install-logcat.txt" || true
 
 # Launch smoke test — REPORTED, not gating: the known variations-startup
 # CHECK crash is a separate open defect; this gate is about installability.
@@ -361,23 +398,24 @@ PY
             log "upgrade path: SKIPPED — $UPGRADE_REASON"
         else
             log "upgrade path: installing previous release $PREV_TAG as the baseline..."
+            "$ADB" uninstall "$PKG" >/dev/null 2>&1 || true
             set +e
-            PREV_OUT="$("$ADB" install -r -t "$ART_DIR/prev-release.apk" 2>&1)"
+            PREV_OUT="$("$ADB" install "$ART_DIR/prev-release.apk" 2>&1)"
             PREV_RC=$?
             set -e
             printf '%s\n' "$PREV_OUT" >> "$OUT_TXT"
-            if [ "$PREV_RC" -ne 0 ]; then
+            if [ "$PREV_RC" -ne 0 ] || ! printf '%s' "$PREV_OUT" | grep -q "Success"; then
                 UPGRADE_STATUS="skipped"
                 UPGRADE_REASON="previous release APK itself did not install (rc=$PREV_RC): $(printf '%s' "$PREV_OUT" | tail -n1)"
                 log "upgrade path: SKIPPED — $UPGRADE_REASON"
             else
                 log "upgrade path: installing THIS build over the previous release (the exact user update path)..."
                 set +e
-                UP_OUT="$("$ADB" install -r -t "$APK_PATH" 2>&1)"
+                UP_OUT="$("$ADB" install -r "$APK_PATH" 2>&1)"
                 UP_RC=$?
                 set -e
                 printf '%s\n' "$UP_OUT" >> "$OUT_TXT"
-                if [ "$UP_RC" -eq 0 ] && [ -n "$("$ADB" shell pm path "$PKG" 2>/dev/null | tr -d '\r' || true)" ]; then
+                if [ "$UP_RC" -eq 0 ] && printf '%s' "$UP_OUT" | grep -q "Success" && [ -n "$("$ADB" shell pm path "$PKG" 2>/dev/null | tr -d '\r' || true)" ]; then
                     UPGRADE_STATUS="passed"
                     UPGRADE_REASON="in-place update over $PREV_TAG succeeded on a live Android system"
                     log "upgrade path: PASSED — $UPGRADE_REASON"

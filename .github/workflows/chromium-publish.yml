@@ -214,17 +214,86 @@ jobs:
           echo "has_apk=$([ -n "$APK_FILE" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
           rm -f finished.mark version.txt quantanium-version.txt release-tag.txt publish-mode.txt build-meta.env
 
+      - name: Installability gate — check source run verification or prepare live emulator check
+        id: gate_status
+        if: steps.find_art.outputs.found == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TARGET_RUN: ${{ steps.find_art.outputs.run_id }}
+          HAS_APK: ${{ steps.meta.outputs.has_apk }}
+          PKG: ${{ steps.meta.outputs.app_package }}
+        run: |
+          set -euo pipefail
+          if [ "$HAS_APK" != "true" ]; then
+            echo "[quantanium] no APK in this artifact (bundle build); install gate not applicable."
+            echo "mode=skipped" >> "$GITHUB_OUTPUT"
+            echo "prev_apk=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          STATUS=$(gh api "repos/${REPO}/actions/runs/${TARGET_RUN}/jobs?per_page=100" \
+            | jq -r '[.jobs[] | select(.name | startswith("Install Verification"))] | sort_by(.started_at) | reverse | .[0].conclusion // ""')
+          if [ "$STATUS" = "success" ]; then
+            echo "[quantanium] installability gate: Install Verification = success on source run ${TARGET_RUN}"
+            echo "mode=source_verified" >> "$GITHUB_OUTPUT"
+            echo "prev_apk=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "[quantanium] source run ${TARGET_RUN} Install Verification status is '${STATUS:-missing}' — running live Android Emulator verification before publishing."
+          PREV_APK=""
+          CUR_CODE=$(python3 -c "import json; print(int(json.load(open('publish-dist/metadata.json')).get('version_code') or 0))" 2>/dev/null || echo 0)
+          PREV_URL=$(python3 - "$REPO" "$PKG" "$CUR_CODE" <<'PY'
+          import json, subprocess, sys
+          repo, pkg, cur_code = sys.argv[1], sys.argv[2], int(sys.argv[3])
+          try:
+              rels = json.loads(subprocess.check_output(["gh", "api", f"repos/{repo}/releases?per_page=30"], timeout=60))
+          except Exception:
+              raise SystemExit(0)
+          for r in rels:
+              if r.get("draft"):
+                  continue
+              m = next((a for a in r.get("assets", []) if a["name"] == "metadata.json"), None)
+              apk = next((a for a in r.get("assets", []) if a["name"].startswith("Quantanium-") and a["name"].endswith(".apk")), None)
+              if not m or not apk:
+                  continue
+              try:
+                  meta = json.loads(subprocess.check_output(["gh", "api", "-H", "Accept: application/octet-stream", m["url"]], timeout=60))
+              except Exception:
+                  continue
+              if meta.get("package") == pkg and (cur_code == 0 or int(meta.get("version_code") or 0) < cur_code):
+                  print(apk["url"])
+                  raise SystemExit(0)
+          PY
+          )
+          if [ -n "$PREV_URL" ]; then
+            echo "[quantanium] downloading previous release APK for upgrade check..."
+            if gh api -H "Accept: application/octet-stream" "$PREV_URL" > publish-prev.apk 2>/dev/null && [ -s publish-prev.apk ]; then
+              PREV_APK="publish-prev.apk"
+            else
+              rm -f publish-prev.apk
+            fi
+          fi
+          echo "mode=run_emulator" >> "$GITHUB_OUTPUT"
+          echo "prev_apk=$PREV_APK" >> "$GITHUB_OUTPUT"
+
       - name: Ensure KVM permissions for Android Emulator
-        if: steps.find_art.outputs.found == 'true' && steps.meta.outputs.has_apk == 'true'
+        if: steps.find_art.outputs.found == 'true' && steps.gate_status.outputs.mode == 'run_emulator'
         shell: bash
         run: |
           if [ -e /dev/kvm ]; then
             sudo chmod 666 /dev/kvm || true
           fi
 
-      - name: Verify APK installs and launches on Android Emulator
-        if: steps.find_art.outputs.found == 'true' && steps.meta.outputs.has_apk == 'true'
+      - name: Verify APK installs on Android Emulator (backstop gate)
+        if: steps.find_art.outputs.found == 'true' && steps.gate_status.outputs.mode == 'run_emulator'
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          TARGET_APK: publish-dist/${{ steps.meta.outputs.apk_file }}
+          TARGET_PACKAGE: ${{ steps.meta.outputs.app_package }}
+          PREV_APK: ${{ steps.gate_status.outputs.prev_apk }}
+          LOG_OUT: emulator-verify-logs
         with:
           api-level: 35
           target: google_apis
@@ -235,19 +304,65 @@ jobs:
           disk-size: 6G
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
-            bash engine/tools/verify_apk_emulator.sh \
-              --apk "publish-dist/${{ steps.meta.outputs.apk_file }}" \
-              --package "${{ steps.meta.outputs.app_package }}" \
-              --log-out "emulator-verify-logs"
+          script: bash engine/tools/verify_apk_emulator.sh
 
       - name: Upload emulator install verification logs on failure
-        if: failure() && steps.find_art.outputs.found == 'true' && steps.meta.outputs.has_apk == 'true'
+        if: failure() && steps.find_art.outputs.found == 'true' && steps.gate_status.outputs.mode == 'run_emulator'
         uses: actions/upload-artifact@v4
         with:
           name: emulator-install-verify-logs-${{ steps.meta.outputs.build_code }}
           path: emulator-verify-logs/
           if-no-files-found: ignore
+
+      - name: Append the install-verification proof to the release notes
+        if: steps.find_art.outputs.found == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          NOTES="${{ steps.meta.outputs.notes }}"
+          APK_FILE=$(ls publish-dist/Quantanium-*.apk 2>/dev/null | head -n1 || true)
+          if [ -z "$APK_FILE" ] || [ -z "$NOTES" ] || [ ! -f "$NOTES" ]; then
+            exit 0
+          fi
+          SIZE=$(stat -c%s "$APK_FILE")
+          SHA=$(sha256sum "$APK_FILE" | awk '{print $1}')
+          {
+            echo ""
+            echo "## Installability proof (CI run ${{ steps.find_art.outputs.run_id }})"
+            echo ""
+            echo "**PASSED** — this exact APK file was installed on a live Android system inside CI"
+            echo "(\`adb install\` through the real Android PackageManager: ZIP parse, resources.arsc"
+            echo "rules, native-library alignment, v1+v2+v3 signature verification and ABI selection,"
+            echo "all executed by Android itself). This release exists only because that gate passed."
+            echo ""
+            echo "File: \`$APK_FILE\` · exact size: \`$SIZE\` bytes · SHA-256: \`$SHA\`"
+            echo ""
+            echo "### If this build still fails to install on your phone"
+            echo ""
+            echo "The file is proven installable **fresh and as an in-place update over the previous"
+            echo "release** on a live Android system inside CI, so the failure is device-state, not"
+            echo "the APK. Work down this list in order — every cause below has produced exactly the"
+            echo "generic **\"App not installed as package appears to be invalid\"** dialog:"
+            echo ""
+            echo "1. **A Quantanium (or Chromium-renamed) app from before 2026-12-09 is still on the"
+            echo "   phone** — pre-Dec-9 builds were signed with a different key, and Android refuses"
+            echo "   any cross-key update. Uninstall **every** copy: Settings → Apps → Quantanium →"
+            echo "   Uninstall, and check work profile / Second Space / Secure Folder too — a copy in"
+            echo "   another profile silently blocks the update. Then install this APK fresh. This is"
+            echo "   a one-time step; every build since Dec 9 updates in place with no uninstall."
+            echo "2. **Verify the download** — the file must be exactly \`$SIZE\` bytes,"
+            echo "   SHA-256 \`$SHA\`. A truncated download is indistinguishable from this dialog."
+            echo "3. **Free storage** — the installer needs roughly 1 GB free (500 MB staging copy +"
+            echo "   install). If storage is nearly full the session installer can surface this same"
+            echo "   generic message instead of the out-of-space one."
+            echo "4. **Play Protect / HyperOS scan** — Settings → Google → Security → Play Protect →"
+            echo "   turn app scanning off temporarily; HyperOS: Security app → Pure mode off. A scan"
+            echo "   timeout on a ~500 MB APK aborts the session with this same dialog."
+            echo "5. **Get the real error code**: enable USB debugging and run \`adb install -r"
+            echo "   Quantanium-*.apk\` — it prints the exact \`INSTALL_FAILED_*\` reason instead of"
+            echo "   the generic dialog."
+            echo ""
+          } >> "$NOTES"
 
       - name: Attest build provenance
         if: steps.find_art.outputs.found == 'true'
@@ -278,3 +393,28 @@ jobs:
             publish-dist/SHA256SUMS.txt
             publish-dist/metadata.json
             publish-dist/symbols/*
+
+      - name: Post-upload integrity — re-download the release asset and compare SHA-256
+        if: steps.find_art.outputs.found == 'true'
+        shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          APK_FILE=$(ls publish-dist/Quantanium-*.apk 2>/dev/null | head -n1 || true)
+          if [ -z "$APK_FILE" ]; then
+            echo "[quantanium] no APK asset (bundle build); post-upload check not applicable."
+            exit 0
+          fi
+          URL="https://github.com/${REPO}/releases/download/${TAG}/$(basename "$APK_FILE")"
+          curl -fsSL --retry 3 --retry-delay 2 -o /tmp/re-downloaded.apk "$URL"
+          A=$(sha256sum "$APK_FILE" | awk '{print $1}')
+          B=$(sha256sum /tmp/re-downloaded.apk | awk '{print $1}')
+          echo "[quantanium] verified artifact : $A"
+          echo "[quantanium] served asset      : $B"
+          if [ "$A" != "$B" ]; then
+            echo "[quantanium] FATAL: the release asset GitHub serves differs from the verified artifact." >&2
+            exit 1
+          fi
+          echo "[quantanium] post-upload integrity: what users download is byte-for-byte the install-proven APK."

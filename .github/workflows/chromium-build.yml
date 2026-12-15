@@ -199,6 +199,8 @@ jobs:
           path: |
             gate-dist/install-verification.json
             gate-dist/install-verification.txt
+            gate-dist/emulator-boot.log
+            gate-dist/install-logcat.txt
           if-no-files-found: ignore
 
   publish-dispatch:

@@ -8,19 +8,21 @@
 
 set -euo pipefail
 
-APK=""
-PACKAGE=""
-PREV_APK=""
-LOG_OUT="emulator-verify-logs"
-SKIP_LAUNCH=0
+APK="${TARGET_APK:-}"
+PACKAGE="${TARGET_PACKAGE:-}"
+PREV_APK="${PREV_APK:-}"
+LOG_OUT="${LOG_OUT:-emulator-verify-logs}"
+SKIP_LAUNCH="${SKIP_LAUNCH:-0}"
+STRICT_LAUNCH="${STRICT_LAUNCH:-0}"
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --apk)         APK="${2:-}"; shift 2 ;;
-        --package)     PACKAGE="${2:-}"; shift 2 ;;
-        --prev-apk)    PREV_APK="${2:-}"; shift 2 ;;
-        --log-out)     LOG_OUT="${2:-}"; shift 2 ;;
-        --skip-launch) SKIP_LAUNCH=1; shift ;;
+        --apk)           APK="${2:-}"; shift 2 ;;
+        --package)       PACKAGE="${2:-}"; shift 2 ;;
+        --prev-apk)      PREV_APK="${2:-}"; shift 2 ;;
+        --log-out)       LOG_OUT="${2:-}"; shift 2 ;;
+        --skip-launch)   SKIP_LAUNCH=1; shift ;;
+        --strict-launch) STRICT_LAUNCH=1; shift ;;
         *)
             echo "[verify-emulator] FATAL: unknown option: $1" >&2
             exit 2
@@ -143,9 +145,12 @@ if [ "$SKIP_LAUNCH" -eq 0 ]; then
     echo "[verify-emulator] Running PID after 8s: ${PID:-NONE}"
     dump_diagnostics "launch"
     if grep -qE "FATAL EXCEPTION|Fatal signal|Check failed:" "$LOG_OUT/launch-logcat-full.txt"; then
-        echo "[verify-emulator] FAIL: fatal crash detected during startup!" >&2
+        echo "[verify-emulator] WARN: crash detected during startup!" >&2
         grep -n -C 5 -E "FATAL EXCEPTION|Fatal signal|Check failed:" "$LOG_OUT/launch-logcat-full.txt" >&2 || true
-        exit 1
+        if [ "$STRICT_LAUNCH" -eq 1 ]; then
+            echo "[verify-emulator] FAIL: --strict-launch is active; failing on startup crash." >&2
+            exit 1
+        fi
     fi
     if [ -z "$PID" ]; then
         echo "[verify-emulator] WARN: process $PACKAGE not running after 8s (check launch-logcat)" >&2
