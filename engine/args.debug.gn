@@ -16,6 +16,10 @@ chrome_pgo_phase = 0
 # unsymbolizable — including the libc++ hardening vector[] crash on
 # com.quantanium.browser.debug that is still open. blink/v8 stay at 0 to
 # bound archive size; only libchrome needs symbols.
+#
+# Since the b18 packaging fix, the lib INSIDE the shipped APK is stripped at
+# packaging time (engine/build.sh); symbol_level=1 now only feeds the
+# separate unstripped libchrome-*.so.zst symbols asset shipped every release.
 symbol_level = 1
 blink_symbol_level = 0
 v8_symbol_level = 0

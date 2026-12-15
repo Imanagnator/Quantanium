@@ -161,9 +161,128 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
 
+  install-verify:
+    name: Install Verification (real Android install)
+    needs: build-1
+    # The permanent installability contract, hardcoded (user directive:
+    # "if a apk is installable only then it shows successful built"). Stage
+    # 01's packaged APK is booted on a LIVE Android 16 system and installed
+    # through the real PackageManager — fresh, as an in-place upgrade over
+    # the previous published release, and clean again — the exact paths a
+    # user's phone takes. Any PackageManager refusal fails this job, which
+    # (a) blocks publish-dispatch below and (b) is re-checked by the
+    # publisher's own backstop gate. An APK that has not been proven
+    # installable on real Android is never released.
+    if: ${{ !cancelled() && needs.build-1.result == 'success' && needs.build-1.outputs.finished == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      installable: ${{ steps.outcome.outputs.installable }}
+      ran: ${{ steps.outcome.outputs.ran }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the packaged artifact
+        uses: actions/download-artifact@v4
+        with:
+          pattern: quantanium-engine-*
+          merge-multiple: true
+          path: verify-apks/target
+      - name: Resolve APK paths & the previous published release
+        id: paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TARGET_APK=$(find verify-apks/target -maxdepth 2 -name 'Quantanium-*.apk' | head -n1)
+          if [ -z "$TARGET_APK" ] || [ ! -f "$TARGET_APK" ]; then
+            echo "FATAL: no Quantanium-*.apk in the packaged artifact" >&2
+            exit 1
+          fi
+          echo "target_apk=$TARGET_APK" >> "$GITHUB_OUTPUT"
+          # The upgrade-path baseline: the previous published release with
+          # the same package and a strictly lower versionCode (the exact
+          # update a user's phone performs). Absent metadata or no earlier
+          # release simply skips the upgrade case — the clean install is
+          # still a hard gate.
+          PREV_TAG=$(python3 - verify-apks/target/metadata.json <<'PY'
+          import json, os, subprocess, sys
+          cur_meta = {}
+          if os.path.isfile(sys.argv[1]):
+              cur_meta = json.load(open(sys.argv[1]))
+          cur_pkg = cur_meta.get("package", "")
+          cur_code = int(cur_meta.get("version_code") or 0)
+          if not cur_pkg or not cur_code:
+              raise SystemExit(0)
+          repo = os.environ["REPO"]
+          rel = json.loads(subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/releases?per_page=100"], timeout=120))
+          for r in rel:
+              if r.get("draft"):
+                  continue
+              meta_asset = next((a for a in r["assets"] if a["name"] == "metadata.json"), None)
+              apk_asset = next((a for a in r["assets"]
+                                if a["name"].startswith("Quantanium-") and a["name"].endswith(".apk")), None)
+              if not meta_asset or not apk_asset:
+                  continue
+              try:
+                  meta = json.loads(subprocess.check_output(
+                      ["gh", "api", "-H", "Accept: application/octet-stream", meta_asset["url"]],
+                      timeout=120))
+              except Exception:
+                  continue
+              if meta.get("package") != cur_pkg:
+                  continue
+              if int(meta.get("version_code") or 0) >= cur_code:
+                  continue
+              print(r["tag_name"])
+              raise SystemExit(0)
+          PY
+          )
+          PREV_APK=""
+          if [ -n "$PREV_TAG" ]; then
+            echo "upgrade baseline: $PREV_TAG"
+            gh release download "$PREV_TAG" --repo "$REPO" --pattern 'Quantanium-*.apk' --dir verify-apks/prev
+            PREV_APK=$(find verify-apks/prev -name 'Quantanium-*.apk' | head -n1)
+          else
+            echo "no earlier release with a lower versionCode; upgrade case skipped"
+          fi
+          echo "prev_apk=$PREV_APK" >> "$GITHUB_OUTPUT"
+      - name: Ensure KVM permissions
+        run: |
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm || true; fi
+      - name: Boot Android 16 and install the APK (hard gate)
+        env:
+          TARGET_APK: ${{ steps.paths.outputs.target_apk }}
+          PREV_APK: ${{ steps.paths.outputs.prev_apk }}
+          LOG_OUT: emulator-verify-logs
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          disk-size: 6G
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash engine/tools/verify_apk_emulator.sh --apk "$TARGET_APK" --prev-apk "$PREV_APK"
+      - name: Upload emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-verification
+          path: emulator-verify-logs/
+          if-no-files-found: ignore
+      - name: Record the verdict
+        id: outcome
+        run: |
+          echo "installable=true" >> "$GITHUB_OUTPUT"
+          echo "ran=true" >> "$GITHUB_OUTPUT"
+
   publish-dispatch:
     name: Publish dispatcher
-    needs: [resolve, build-1, build-2, build-3, build-4, build-5, build-6, build-7, build-8, build-9, build-10, build-11, build-12, build-13, build-14, build-15, build-16, build-17, build-18, build-19, build-20, build-21, build-22, build-23, build-24]
+    needs: [resolve, install-verify, build-1, build-2, build-3, build-4, build-5, build-6, build-7, build-8, build-9, build-10, build-11, build-12, build-13, build-14, build-15, build-16, build-17, build-18, build-19, build-20, build-21, build-22, build-23, build-24]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

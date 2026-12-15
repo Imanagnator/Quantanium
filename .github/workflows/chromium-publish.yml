@@ -296,10 +296,34 @@ jobs:
             echo ""
             echo "1. **Uninstall any pre-2026-12-09 copy first** (including in Work Profile, Second Space, or Dual Apps) — older builds used a different signing key."
             echo "2. **Verify the downloaded file** — it must be exactly \`$SIZE\` bytes (a cut-off download causes *package appears to be invalid*)."
-            echo "3. **Free storage** — keep at least ~1 GB free while installing."
-            echo "4. **Play Protect / HyperOS Pure Mode** — temporarily disable app scanning if the installer times out on a ~509 MB APK."
+            echo "3. **Free storage** — keep at least ~$(( SIZE / 1024 / 1024 * 2 )) MB free while installing."
+            echo "4. **Play Protect / HyperOS Pure Mode** — temporarily disable app scanning if the installer times out on a $(( SIZE / 1024 / 1024 )) MB APK."
             echo ""
           } >> "$NOTES"
+
+      - name: Installability gate — require a real-Android install proof on the source run
+        if: steps.find_art.outputs.found == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SOURCE_RUN: ${{ steps.find_art.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          APK_FILE=$(ls publish-dist/Quantanium-*.apk 2>/dev/null | head -n1 || true)
+          if [ -z "$APK_FILE" ]; then
+            echo "[quantanium] no Quantanium-*.apk in this artifact (bundle build); install gate not applicable."
+            exit 0
+          fi
+          VERDICT=$(gh api "repos/${REPO}/actions/runs/${SOURCE_RUN}/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name | startswith("Install Verification"))] | sort_by(.started_at) | reverse | .[0].conclusion // "missing"')
+          if [ "$VERDICT" != "success" ]; then
+            echo "[quantanium] publish gate: source run ${SOURCE_RUN} reports Install Verification = ${VERDICT}." >&2
+            echo "[quantanium] An APK that has not been installed on a live Android system is never published" >&2
+            echo "[quantanium] (hardcoded contract: no verified install, no release). Re-run the engine build." >&2
+            exit 1
+          fi
+          echo "[quantanium] publish gate: Install Verification = success on source run ${SOURCE_RUN}"
 
       - name: Attest build provenance
         if: steps.find_art.outputs.found == 'true'

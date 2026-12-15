@@ -3,6 +3,23 @@
 All notable changes to **Quantanium** are documented in this file.
 Versioning follows [Semantic Versioning](https://semver.org/) and is sourced from `version.properties`.
 
+## [1.1.7] - 2026-12-16 (b18 — the 509 MB install-killer removed: stripped APK, restored hard install gate)
+
+### Root cause (the "package appears to be invalid" loop, finally closed)
+
+- **The APK was half a gigabyte because it carried the UNSTRIPPED libchrome.so.** The debug overlay builds with `is_official_build = false`, and for that configuration Chromium embeds the unstripped ~500 MB libchrome.so (symbol_level=1) directly in the APK — that is the entire 509 MB. Every Chromium fork that installs cleanly on every device (Cromite, Bromite, Thorium, Vanadium — there is no "Arium" fork on GitHub) ships a **stripped** APK of ~120–200 MB for exactly this reason.
+- **The bytes were never the problem — the payload size was the exposure.** The Android-16 emulator gate (run `49602674911`) installed the same bytes three ways on the real PackageManager — prev-clean `Success`, upgrade-over-prev `Success`, clean-install `Success` — while three phones-worth of attempts through the HyperOS UI installer were rejected with `STATUS_FAILURE_INVALID`. A 509 MB install session streams through the phone's installer and staging area where a ~180 MB build does not. b13 (same size, same key) had installed on Dec 13; b15/b16/b17 all failed — the device-side installer path, not the artifact, is where these refusals happened, and shrinking the payload removes the exposure permanently.
+
+### Fixed
+- **The shipped APK is now stripped at packaging time** (`engine/build.sh`): after the compile, the `lib/arm64-v8a/libchrome.so` inside `ChromePublic.apk` is stripped with the Chromium in-tree `llvm-strip` before zipalign + signing. The APK is expected to drop from ~509 MB to ~180–200 MB (download: minutes, not hours; installer staging: ~400 MB, not ~1 GB). The UNSTRIPPED lib keeps shipping separately as the `libchrome-*.so.zst` symbols asset, so native tombstones remain fully symbolizable — the reason `symbol_level=1` exists is unchanged. Verified locally on a synthetic APK with a symbol-bearing ELF: symbols removed, entry stays stored-uncompressed (`extractNativeLibs=false` valid), all other entries byte-intact, and a fail-loud guard refuses to ship if strip does not shrink the lib.
+- **The hard install gate is restored in the build pipeline** (it had been removed in `ec323ab`): `chromium-build.yml` runs *Install Verification (real Android install)* — a live Android 16 (API 36) emulator boots the packaged APK and installs it through the real PackageManager three ways: **clean install**, **in-place upgrade over the previous published release** (resolved automatically from release metadata by package + lower versionCode), and again clean. Any refusal fails the job, blocks `publish-dispatch`, and is re-checked by a new **publisher backstop** that refuses to publish unless the source run's Install Verification succeeded. The proven `reactivecircus/android-emulator-runner@v2` + `engine/tools/verify_apk_emulator.sh` engine is used (it provisioned its own emulator and passed all three installs in ~15 minutes), and the standalone `android-install-verify.yml` diagnostic workflow is restored for on-demand release testing.
+
+### Validation
+- `bash -n` on `build.sh`, `lib.sh`, `verify_apk_emulator.sh`; YAML parsed for all four touched workflows; `publish-dispatch` confirmed to require `install-verify`.
+- Strip harness: symbol-bearing ELF in a stored-uncompressed APK entry → stripped, ZIP_STORED preserved, every other entry intact; already-stripped input correctly refused with a fatal (no silent pass-through).
+- One-shot evidence: run `49602674911` — Android 16 (API 36), abilist `x86_64,arm64-v8a`: b16 prev-clean PASS, b17 upgrade-over-prev PASS, b17 clean-install PASS, launch smoke executed.
+
+---
 ## [1.1.7] - 2026-12-15 (b17 — install failure root-caused against the shipped bytes; the installability gate now also proves the in-place UPDATE path)
 
 ### Diagnosed (the "package appears to be invalid" loop, closed with evidence)

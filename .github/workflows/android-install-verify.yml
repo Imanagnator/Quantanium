@@ -1,0 +1,122 @@
+# Copyright (C) 2026 Tamal Mitra
+# SPDX-License-Identifier: GPL-3.0-only
+
+name: Android Install Verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      apk_tag:
+        description: 'Release tag of target APK to test (empty = latest published release, ignored if run_id is set)'
+        required: false
+        default: ''
+      run_id:
+        description: 'Optional Chromium Engine Build workflow run ID to test unpublished artifact (e.g. 49582884157)'
+        required: false
+        default: ''
+      prev_tag:
+        description: 'Optional earlier release tag to test clean + in-place upgrade path (e.g. v1.1.7-b16-r49487855979-debug)'
+        required: false
+        default: ''
+      api_level:
+        description: 'Android Emulator API level (34, 35, or 36)'
+        required: false
+        default: '35'
+        type: choice
+        options:
+          - '35'
+          - '36'
+          - '34'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify-install:
+    name: Real Android Emulator Install Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download target APK(s)
+        id: dl
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          APK_TAG: ${{ inputs.apk_tag }}
+          RUN_ID: ${{ inputs.run_id }}
+          PREV_TAG: ${{ inputs.prev_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p verify-apks/target verify-apks/prev
+          if [ -n "$RUN_ID" ]; then
+            echo "Downloading target APK from build run: $RUN_ID"
+            ART_NAME=$(gh api "/repos/${REPO}/actions/runs/${RUN_ID}/artifacts?per_page=100" \
+              | jq -r '[.artifacts[] | select((.name | startswith("quantanium-engine-")) and (.expired | not)) | .name] | first // ""')
+            if [ -z "$ART_NAME" ]; then
+              echo "FATAL: no non-expired quantanium-engine-* artifact on run $RUN_ID" >&2
+              exit 1
+            fi
+            gh run download "$RUN_ID" --repo "$REPO" --name "$ART_NAME" --dir verify-apks/target
+            LABEL="run-${RUN_ID}"
+          else
+            if [ -z "$APK_TAG" ]; then
+              APK_TAG=$(gh api "/repos/${REPO}/releases?per_page=10" --jq '.[0].tag_name')
+            fi
+            echo "Downloading target APK from release: $APK_TAG"
+            gh release download "$APK_TAG" --repo "$REPO" --pattern 'Quantanium-*.apk' --dir verify-apks/target
+            LABEL="$APK_TAG"
+          fi
+          TARGET_APK=$(find verify-apks/target -maxdepth 2 -name 'Quantanium-*.apk' | head -n1 || true)
+          if [ -z "$TARGET_APK" ] || [ ! -f "$TARGET_APK" ]; then
+            echo "FATAL: Quantanium-*.apk not found after download" >&2
+            exit 1
+          fi
+          echo "target_apk=$TARGET_APK" >> "$GITHUB_OUTPUT"
+          echo "label=$LABEL" >> "$GITHUB_OUTPUT"
+
+          PREV_APK=""
+          if [ -n "$PREV_TAG" ]; then
+            echo "Downloading previous APK from release: $PREV_TAG"
+            gh release download "$PREV_TAG" --repo "$REPO" --pattern 'Quantanium-*.apk' --dir verify-apks/prev
+            PREV_APK=$(find verify-apks/prev -maxdepth 2 -name 'Quantanium-*.apk' | head -n1 || true)
+          fi
+          echo "prev_apk=$PREV_APK" >> "$GITHUB_OUTPUT"
+
+      - name: Ensure KVM permissions
+        shell: bash
+        run: |
+          if [ -e /dev/kvm ]; then
+            sudo chmod 666 /dev/kvm || true
+          fi
+
+      - name: Boot Android Emulator & run adb install checks
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          TARGET_APK: ${{ steps.dl.outputs.target_apk }}
+          PREV_APK: ${{ steps.dl.outputs.prev_apk }}
+          LOG_OUT: emulator-verify-logs
+        with:
+          api-level: ${{ inputs.api_level }}
+          target: google_apis
+          arch: x86_64
+          cores: 4
+          ram-size: 4096M
+          heap-size: 512M
+          disk-size: 6G
+          emulator-boot-timeout: 600
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: bash engine/tools/verify_apk_emulator.sh
+
+      - name: Upload emulator diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-verify-${{ steps.dl.outputs.label }}
+          path: emulator-verify-logs/
+          if-no-files-found: ignore

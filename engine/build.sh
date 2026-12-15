@@ -503,6 +503,89 @@ if [ "$QUANTANIUM_KIND" = "apk" ]; then
     if [ -n "$AAPT2" ] && [ -x "$AAPT2" ]; then
         "$AAPT2" dump badging "$RAW_OUT" | head -n 5 | tee "$DIAG_DIR/badging.txt" || true
     fi
+    # Strip the native library inside the APK (debug engine only).
+    #
+    # The debug overlay (engine/args.debug.gn) builds with
+    # is_official_build=false, and for that configuration Chromium embeds the
+    # UNSTRIPPED libchrome.so (~500 MB, symbol_level=1) directly in the APK.
+    # A half-gigabyte install payload is exactly what phone UI installers
+    # struggle with: b15/b16/b17 were all rejected by HyperOS with
+    # "App not installed as package appears to be invalid" while the SAME
+    # bytes installed cleanly through PackageManager on a clean Android 16
+    # emulator (run 49602674911: prev-clean, upgrade-over-prev and
+    # clean-install all PASS). Every other Chromium fork (Cromite, Bromite,
+    # Thorium, Vanadium) ships a stripped APK for exactly this reason.
+    # The lib is therefore stripped HERE, at packaging time, before signing.
+    # The UNSTRIPPED copy keeps shipping separately as the
+    # libchrome-*.so.zst symbols asset (see below), so tombstone
+    # symbolization — the reason symbol_level=1 exists — is untouched.
+    if [ "$ENGINE_BUILD_MODE" = "debug" ]; then
+        LIB_ENTRY="lib/${QUANTANIUM_TARGET_CPU}/libchrome.so"
+        STRIP_BIN="$SRC_DIR/third_party/llvm-build/Release+Asserts/bin/llvm-strip"
+        if [ ! -x "$STRIP_BIN" ]; then
+            STRIP_BIN=$(ls "$ANDROID_HOME"/ndk/*/toolchains/llvm/prebuilt/*/bin/llvm-strip 2>/dev/null | sort -V | tail -n1 || true)
+        fi
+        if [ ! -x "$STRIP_BIN" ]; then
+            echo "[quantanium] FATAL: no llvm-strip available (looked in third_party/llvm-build" >&2
+            echo "[quantanium] and the NDK). An APK carrying the unstripped ~500 MB libchrome.so" >&2
+            echo "[quantanium] is the exact install-failure mode this step exists to prevent." >&2
+            exit 1
+        fi
+        BEFORE_BYTES=$(stat -c%s "$RAW_OUT")
+        python3 - "$RAW_OUT" "$LIB_ENTRY" "$STRIP_BIN" <<'PYEOF_STRIP'
+import os, shutil, subprocess, sys, tempfile, zipfile
+
+apk_path, lib_entry, strip_bin = sys.argv[1], sys.argv[2], sys.argv[3]
+
+with zipfile.ZipFile(apk_path) as z:
+    if lib_entry not in z.namelist():
+        print(f"[quantanium] {lib_entry} not present in APK; nothing to strip", flush=True)
+        raise SystemExit(0)
+    info = z.getinfo(lib_entry)
+    if info.compress_type != zipfile.ZIP_STORED:
+        print("[quantanium] libchrome.so is not stored uncompressed; skipping strip", flush=True)
+        raise SystemExit(0)
+    with z.open(lib_entry) as src, tempfile.NamedTemporaryFile(delete=False) as tf:
+        shutil.copyfileobj(src, tf)
+        raw_lib = tf.name
+
+stripped_lib = raw_lib + ".stripped"
+try:
+    rc = subprocess.call([strip_bin, "--strip-all", "-o", stripped_lib, raw_lib])
+    if rc != 0:
+        print(f"[quantanium] FATAL: strip failed (rc={rc})", flush=True)
+        raise SystemExit(1)
+    raw_size = os.path.getsize(raw_lib)
+    new_size = os.path.getsize(stripped_lib)
+    if new_size >= raw_size:
+        print(f"[quantanium] FATAL: strip did not shrink libchrome.so "
+              f"({raw_size} -> {new_size}); refusing to ship a ~500 MB APK", flush=True)
+        raise SystemExit(1)
+    tmp_apk = apk_path + ".stripped-tmp"
+    with zipfile.ZipFile(apk_path) as zin, zipfile.ZipFile(tmp_apk, "w") as zout:
+        for item in zin.infolist():
+            if item.filename == lib_entry:
+                zi = zipfile.ZipInfo(item.filename, date_time=item.date_time)
+                zi.compress_type = zipfile.ZIP_STORED  # keep extractNativeLibs=false valid
+                zi.external_attr = item.external_attr
+                zi.internal_attr = item.internal_attr
+                zi.create_system = item.create_system
+                with open(stripped_lib, "rb") as lf:
+                    zout.writestr(zi, lf.read())
+            else:
+                with zin.open(item) as src:
+                    zout.writestr(item, src.read())
+    os.replace(tmp_apk, apk_path)
+    print(f"[quantanium] libchrome.so stripped: {raw_size} -> {new_size} bytes "
+          f"({raw_size - new_size} saved)", flush=True)
+finally:
+    for p in (raw_lib, stripped_lib):
+        if os.path.exists(p):
+            os.unlink(p)
+PYEOF_STRIP
+        AFTER_BYTES=$(stat -c%s "$RAW_OUT")
+        echo "[quantanium] APK payload: $BEFORE_BYTES -> $AFTER_BYTES bytes (unstripped lib preserved in the symbols asset)"
+    fi
     if [ "$ENGINE_BUILD_MODE" = "release" ]; then
         sign_apk_release "$RAW_OUT" "$OUT_PATH"
     else
