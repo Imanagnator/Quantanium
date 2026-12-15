@@ -513,14 +513,23 @@ if [ "$QUANTANIUM_KIND" = "apk" ]; then
         "$AAPT2" dump badging "$OUT_PATH" | head -n 5 | tee "$DIAG_DIR/badging.txt" || true
     fi
     ZIPALIGN=$(find_zipalign || true)
-    if [ -n "$ZIPALIGN" ] && [ -x "$ZIPALIGN" ]; then
-        if ! "$ZIPALIGN" -c -P 16 4 "$OUT_PATH" >/dev/null 2>&1; then
-            "$ZIPALIGN" -c 4 "$OUT_PATH" >/dev/null
-        fi
+    if [ -z "$ZIPALIGN" ] || [ ! -x "$ZIPALIGN" ]; then
+        echo "[quantanium] FATAL: zipalign unavailable; an APK whose alignment was" >&2
+        echo "[quantanium] never verified is not shippable (b16 installability contract)." >&2
+        exit 1
+    fi
+    if ! "$ZIPALIGN" -c -P 16 4 "$OUT_PATH" >/dev/null; then
+        echo "[quantanium] FATAL: signed APK failed 'zipalign -c -P 16 4' — 4-byte entry" >&2
+        echo "[quantanium] alignment and 16 KB page alignment of native libs are install" >&2
+        echo "[quantanium] requirements. The masking '-c 4' fallback is removed on purpose." >&2
+        exit 1
     fi
     APKSIGNER=$(find_apksigner || true)
     if [ -n "$APKSIGNER" ]; then
         run_apksigner "$APKSIGNER" verify --min-sdk-version 29 --print-certs "$OUT_PATH" | tee "$DIAG_DIR/cert.txt"
+    else
+        echo "[quantanium] FATAL: apksigner unavailable for post-sign cryptographic verification." >&2
+        exit 1
     fi
 else
     RAW_OUT="$SRC_DIR/out/Default/apks/ChromePublic.aab"
@@ -614,6 +623,17 @@ with open(os.path.join(release_dir, "metadata.json"), "w", encoding="utf-8") as 
 print(f"[quantanium] wrote metadata.json (version_code={meta['version_code']}, "
       f"size={meta['apk_size_bytes']}, cert={meta['signing_cert_sha256'][:16] or 'unknown'})")
 PYEOF
+
+# Installability gate — the same validator the publisher runs, executed at
+# packaging time so a structurally uninstallable APK fails the build instead
+# of failing (or worse, passing) at publish. This proves every STATIC rule
+# Android enforces; the DYNAMIC proof (a real install on a live Android
+# system) runs in the chromium-build.yml install-verify job, which blocks
+# publishing when it fails.
+python3 "$SCRIPT_DIR/tools/validate_release_apk.py" \
+    --apk "$OUT_PATH" \
+    --mode "$ENGINE_BUILD_MODE" \
+    --metadata "$RELEASE_DIR/metadata.json"
 
 mkdir -p "$RELEASE_DIR/symbols"
 if [ -f "$SRC_DIR/out/Default/apks/ChromePublic.apk.mapping" ]; then

@@ -255,6 +255,73 @@ def signing_block_certs(block_value: bytes) -> list[str]:
     return out
 
 
+def pkcs7_cert_sha256(der: bytes) -> list[str]:
+    """Extract X.509 certificates from a DER PKCS#7 SignedData (stdlib only).
+
+    Returns the SHA-256 digest of each certificate so the caller can compare
+    the v1 (JAR) signer identity against the v2/v3 signing-block identity.
+    A v1/v2/v3 identity mismatch is INSTALL_PARSE_FAILED_INCONSISTENT_
+    CERTIFICATES, whose user-facing text is exactly 'App not installed as
+    package appears to be invalid'.
+    """
+    def _len(b: bytes, p: int) -> tuple[int, int]:
+        l0 = b[p]
+        p += 1
+        if l0 & 0x80:
+            n = l0 & 0x7F
+            if n == 0 or p + n > len(b):
+                raise ValueError("unsupported DER length (indefinite or truncated)")
+            l0 = int.from_bytes(b[p:p + n], "big")
+            p += n
+        if p + l0 > len(b):
+            raise ValueError("truncated DER element")
+        return l0, p
+
+    out: list[str] = []
+    p = 0
+    if p >= len(der) or der[p] != 0x30:
+        raise ValueError("not a DER SEQUENCE (ContentInfo)")
+    p += 1
+    _total, p = _len(der, p)
+    if p >= len(der) or der[p] != 0x06:
+        raise ValueError("expected contentType OID")
+    p += 1
+    olen, p = _len(der, p)
+    p += olen
+    if p >= len(der) or der[p] not in (0xA0, 0x80):
+        return out  # data-only content info; no certificates
+    p += 1
+    _elen, p = _len(der, p)
+    if p >= len(der) or der[p] != 0x30:
+        raise ValueError("expected SignedData SEQUENCE")
+    p += 1
+    _slen, p = _len(der, p)
+    if p < len(der) and der[p] == 0x02:          # version INTEGER
+        p += 1
+        vlen, p = _len(der, p)
+        p += vlen
+    if p < len(der) and der[p] == 0x31:          # digestAlgorithms SET OF
+        p += 1
+        dlen, p = _len(der, p)
+        p += dlen
+    if p < len(der) and der[p] == 0x30:          # contentInfo SEQUENCE
+        p += 1
+        clen, p = _len(der, p)
+        p += clen
+    if p < len(der) and der[p] in (0xA0, 0x80):  # [0] certificates
+        p += 1
+        ctlen, p = _len(der, p)
+        end = p + ctlen
+        while p + 2 <= end and der[p] == 0x30:
+            tagpos = p
+            p += 1
+            certlen, nxt = _len(der, p)
+            # the certificate DER includes its own tag + length bytes
+            out.append(hashlib.sha256(der[tagpos:nxt + certlen]).hexdigest())
+            p = nxt + certlen
+    return out
+
+
 def validate(apk: str, mode: str, metadata_path: str,
              expected_cert: str, prev_metadata_path: str) -> Report:
     rep = Report()
@@ -285,6 +352,32 @@ def validate(apk: str, mode: str, metadata_path: str,
             rep.check(corrupt is None, "ZIP integrity: all CRCs verify",
                       f"ZIP integrity: corrupt entry {corrupt}")
             names = set(z.namelist())
+            infos = z.infolist()
+            # Android's ziparchive rejects duplicate entry names outright.
+            seen: set[str] = set()
+            dups: list[str] = []
+            for zi in infos:
+                if zi.filename in seen and zi.filename not in dups:
+                    dups.append(zi.filename)
+                seen.add(zi.filename)
+            rep.check(not dups, "no duplicate ZIP entries",
+                      f"duplicate ZIP entries (ziparchive refuses them): {dups[:6]}")
+            first_off = min(zi.header_offset for zi in infos) if infos else 0
+            rep.check(first_off == 0,
+                      "first local ZIP entry starts at offset 0 (no prepended junk)",
+                      f"first local header at offset {first_off} — prepended data breaks "
+                      "signature verification offsets")
+            # every native library, not only libchrome.so: Android 15+ devices
+            # with 16 KB page kernels refuse misaligned or compressed .so
+            bad_so: list[str] = []
+            for zi in infos:
+                if zi.filename.startswith("lib/") and zi.filename.endswith(".so"):
+                    off2 = entry_data_offset(apk, zi)
+                    if zi.compress_type != 0 or off2 % 16384 != 0:
+                        bad_so.append(f"{zi.filename}(@{off2 % 16384})")
+            rep.check(not bad_so,
+                      "all lib/**/*.so stored uncompressed and 16 KB page-aligned",
+                      f"native libs that would fail Android 15+ install: {bad_so[:6]}")
 
             # 3. required entries + alignment
             rep.check("AndroidManifest.xml" in names, "AndroidManifest.xml present",
@@ -310,8 +403,8 @@ def validate(apk: str, mode: str, metadata_path: str,
                           f"(16KB: {'yes' if aligned16 else 'no'}, 4KB: {'yes' if aligned4 else 'no'})",
                           f"{lib_key} must be uncompressed and page-aligned "
                           "(unaligned native libs fail install on Android 15+)")
-            facts = (manifest_facts(z.read("AndroidManifest.xml"))
-                     if "AndroidManifest.xml" in names else {})
+            axml_bytes = z.read("AndroidManifest.xml") if "AndroidManifest.xml" in names else None
+            facts = manifest_facts(axml_bytes) if axml_bytes else {}
     except zipfile.BadZipFile:
         rep.fail("not a valid ZIP (truncated download or damaged artifact?)")
         return rep
@@ -353,6 +446,22 @@ def validate(apk: str, mode: str, metadata_path: str,
                   "manifest says extractNativeLibs=false but some lib/*.so is "
                   "compressed — install fails with INSTALL_FAILED_INVALID_APK")
 
+    # 9. installer-blocking manifest attributes. testOnly APKs are refused by
+    # the normal installer with exactly 'App not installed as package appears
+    # to be invalid'; sharedUserId packages fail on mixed signatures.
+    if axml_bytes:
+        all_tags = parse_axml_tags(axml_bytes)
+        app_attrs = (all_tags.get("application") or [{}])[0]
+        manifest_attrs = (all_tags.get("manifest") or [{}])[0]
+        if app_attrs.get("testOnly") is True:
+            rep.fail("manifest android:testOnly=true — the normal installer refuses "
+                     "test-only APKs ('package appears to be invalid'); only "
+                     "'adb install -t' accepts them")
+        if manifest_attrs.get("sharedUserId") is not None:
+            rep.fail("manifest declares sharedUserId — mixed-signature shared-UID "
+                     "packages fail to install or update "
+                     "(INSTALL_FAILED_SHARED_USER_INCOMPATIBLE)")
+
     # 4/5. signature schemes + certificate identity
     data = open(apk, "rb").read()
     try:
@@ -382,6 +491,26 @@ def validate(apk: str, mode: str, metadata_path: str,
                   f"actual {actual}")
     else:
         rep.fail("could not extract a signing certificate from the v2/v3 block")
+
+    # Cross-scheme certificate consistency: the v1 (JAR) signer must be the
+    # same identity as v2/v3. Android refuses mixed-identity APKs with
+    # INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES, whose user-facing text
+    # is exactly 'App not installed as package appears to be invalid'.
+    v1_files = sorted(n for n in names if n.startswith("META-INF/") and n.count("/") == 1
+                      and n.upper().endswith((".RSA", ".DSA", ".EC")))
+    if v1_files and certs:
+        v1_digests: set[str] = set()
+        with zipfile.ZipFile(apk) as z1:
+            for nm in v1_files:
+                try:
+                    v1_digests.update(pkcs7_cert_sha256(z1.read(nm)))
+                except Exception as exc:  # noqa: BLE001 — corrupt PKCS#7 is itself a finding
+                    rep.fail(f"v1 signature block unreadable in {nm}: {exc}")
+        if v1_digests:
+            rep.check(bool(v1_digests & set(certs)),
+                      "v1 (JAR) signing certificate matches the v2/v3 identity",
+                      "v1/v2/v3 CERTIFICATE MISMATCH — Android refuses such APKs with "
+                      "INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES")
 
     # 6. metadata sanity
     if meta:

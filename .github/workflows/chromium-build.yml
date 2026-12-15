@@ -161,10 +161,48 @@ jobs:
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           QUANTANIUM_CHECKPOINT_KEY: ${{ secrets.QUANTANIUM_CHECKPOINT_KEY }}
 
+  install-verify:
+    name: Install Verification (real Android install)
+    needs: build-1
+    # The permanent installability contract: Stage 01's artifact is booted on
+    # a live Android system (KVM emulator) and installed through the real
+    # PackageManager. Any install failure fails this job, which (a) blocks
+    # publish-dispatch below and (b) is re-checked by the publisher's own
+    # backstop gate. An APK that has not been proven installable is never
+    # released — this is the b16 fix, hardcoded.
+    if: ${{ !cancelled() && needs.build-1.result == 'success' && needs.build-1.outputs.finished == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      installable: ${{ steps.gate.outputs.installable }}
+      ran: ${{ steps.gate.outputs.ran }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the packaged artifact
+        uses: actions/download-artifact@v4
+        with:
+          pattern: quantanium-engine-*
+          merge-multiple: true
+          path: gate-dist
+      - name: Boot Android and install the APK (hard gate)
+        id: gate
+        env:
+          GATE_DIR: ${{ github.workspace }}/gate-dist
+        run: |
+          bash engine/ci/install_verify_gate.sh
+      - name: Upload install-verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-verification
+          path: |
+            gate-dist/install-verification.json
+            gate-dist/install-verification.txt
+          if-no-files-found: ignore
 
   publish-dispatch:
     name: Publish dispatcher
-    needs: [resolve, build-1, build-2, build-3, build-4, build-5, build-6, build-7, build-8, build-9, build-10, build-11, build-12, build-13, build-14, build-15, build-16, build-17, build-18, build-19, build-20, build-21, build-22, build-23, build-24]
+    needs: [resolve, install-verify, build-1, build-2, build-3, build-4, build-5, build-6, build-7, build-8, build-9, build-10, build-11, build-12, build-13, build-14, build-15, build-16, build-17, build-18, build-19, build-20, build-21, build-22, build-23, build-24]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -217,9 +217,11 @@ assert_apk_identity() {
     local signer
     signer=$(find_apksigner || true)
     if [ -z "$signer" ]; then
-        echo "[quantanium] WARNING: apksigner unavailable; cannot verify the APK" >&2
-        echo "[quantanium] signing identity of $apk. Ship blocked manually until verified." >&2
-        return 0
+        # b16 contract: no silent fallbacks. A build whose signing identity
+        # cannot be proven is a failed build — ship nothing.
+        echo "[quantanium] FATAL: apksigner unavailable; refusing to ship an APK whose" >&2
+        echo "[quantanium] signing identity cannot be proven (installability gate)." >&2
+        return 1
     fi
     local actual
     actual=$(run_apksigner "$signer" verify --print-certs "$apk" 2>/dev/null \
@@ -282,23 +284,17 @@ sign_apk_debug() {
     aligned_tmp="$SCRIPT_DIR/.keys/aligned-debug.apk"
     prepare_aligned_apk "$input_apk" "$aligned_tmp"
     if [ -z "$signer" ]; then
-        # Debug APKs are signed by the Chromium build itself: finalize_apk
-        # applies the checked-in build/android/debug.keystore during
-        # chrome_public_apk__create. That keystore is Chromium's well-known
-        # PUBLIC debug key (f69df813...) — the SAME identity the
-        # DEBUG_KEYSTORE_BASE64 secret carries, so an APK shipped this way
-        # still updates in place over existing Quantanium debug installs.
-        # It stays a last resort because the identity is then only as stable
-        # as Chromium's checked-in keystore for the pinned tag;
-        # assert_apk_identity() still refuses to ship a drift when apksigner
-        # is available to check it.
-        echo "[quantanium] WARNING: apksigner not found; shipping the APK with" >&2
-        echo "[quantanium] Chromium's build-time debug signature (identity is the" >&2
-        echo "[quantanium] shipped one today; verify manually when apksigner is" >&2
-        echo "[quantanium] unavailable). Prefer a runner where apksigner exists." >&2
-        cp "$aligned_tmp" "$output_apk"
+        # b16 contract: no silent fallbacks. Chromium's build-time debug
+        # signature used to be accepted here with only a warning, which is
+        # how an APK whose signing could not be proven reached users. A
+        # build that cannot be signed and identity-verified is a failed
+        # build — stop instead of shipping.
+        echo "[quantanium] FATAL: apksigner not found (looked in ANDROID_HOME," >&2
+        echo "[quantanium] ANDROID_SDK_ROOT, third_party/android_sdk/public," >&2
+        echo "[quantanium] third_party/android_build_tools)." >&2
+        echo "[quantanium] An APK that cannot be signed and identity-verified is not shippable." >&2
         rm -f "$aligned_tmp"
-        return 0
+        exit 1
     fi
     run_apksigner "$signer" sign --ks "$SCRIPT_DIR/.keys/debug.keystore" \
         --ks-key-alias androiddebugkey \
