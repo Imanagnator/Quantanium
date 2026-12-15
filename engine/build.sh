@@ -624,12 +624,9 @@ print(f"[quantanium] wrote metadata.json (version_code={meta['version_code']}, "
       f"size={meta['apk_size_bytes']}, cert={meta['signing_cert_sha256'][:16] or 'unknown'})")
 PYEOF
 
-# Installability gate — the same validator the publisher runs, executed at
-# packaging time so a structurally uninstallable APK fails the build instead
-# of failing (or worse, passing) at publish. This proves every STATIC rule
-# Android enforces; the DYNAMIC proof (a real install on a live Android
-# system) runs in the chromium-build.yml install-verify job, which blocks
-# publishing when it fails.
+# Installability & signing gate — the same validator the publisher runs, executed
+# at packaging time alongside zipalign -c -P 16 4 and apksigner verify so an
+# unaligned or improperly signed APK fails the build instead of shipping.
 python3 "$SCRIPT_DIR/tools/validate_release_apk.py" \
     --apk "$OUT_PATH" \
     --mode "$ENGINE_BUILD_MODE" \
