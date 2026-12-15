@@ -120,14 +120,31 @@ for JV in "$JAVA_HOME_21_X64" "$JAVA_HOME_17_X64" "$JAVA_HOME"; do
     fi
 done
 
+# sdkm <args...> — run sdkmanager under `yes` without `pipefail` poisoning
+# the exit code. This script runs under `set -o pipefail`, and a
+# `yes | sdkmanager` pipeline ALWAYS reports 141 when sdkmanager closes
+# stdin: the feeding `yes` dies of SIGPIPE even though the install itself
+# succeeded — exactly what made run 49532000308 fail a healthy emulator
+# install at "100% Unzipping" (the two `yes: Broken pipe` lines in its log).
+# With pipefail disabled inside this wrapper the pipeline's exit status is
+# sdkmanager's own, so a real failure still surfaces as non-zero.
+sdkm() {
+    set +o pipefail
+    yes | "$SDKM" "$@" 2>&1
+    local __rc=$?
+    set -o pipefail
+    return "$__rc"
+}
+
 PROV_PKGS=()
 [ -x "$EMU" ] || PROV_PKGS+=("emulator")
 [ -x "$ADB" ] || PROV_PKGS+=("platform-tools")
 if [ "${#PROV_PKGS[@]}" -gt 0 ]; then
     log "runner image lacks: ${PROV_PKGS[*]} — provisioning via sdkmanager..."
-    yes | "$SDKM" --licenses > /dev/null 2>&1 || true
-    if ! SDKM_PROV_OUT="$(yes | "$SDKM" "${PROV_PKGS[@]}" 2>&1)"; then
-        log "sdkmanager provisioning output: $(printf '%s' "$SDKM_PROV_OUT" | tail -n 3 | tr '\n' ' ')"
+    sdkm --licenses > /dev/null 2>&1 \
+        || log "license pre-acceptance failed (rc=$?) — installs may prompt; the gate will surface any real error"
+    if ! SDKM_PROV_OUT="$(sdkm "${PROV_PKGS[@]}")"; then
+        log "sdkmanager provisioning output: $(printf '%s' "$SDKM_PROV_OUT" | tr -d '\r' | tail -n 3 | tr '\n' ' ')"
         die "sdkmanager could not install ${PROV_PKGS[*]} — install-gate environment cannot be provisioned"
     fi
     log "provisioned: ${PROV_PKGS[*]}"
@@ -141,7 +158,8 @@ log "toolchain ok: $("$EMU" -version 2>/dev/null | head -n1 || echo 'emulator')"
 [ -e /dev/kvm ] || die "/dev/kvm not available on this runner — cannot boot Android; gate refuses to guess"
 log "KVM available."
 
-yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+sdkm --licenses >/dev/null 2>&1 \
+    || log "license pre-acceptance failed (rc=$?) — continuing; the image install will surface any real error"
 
 # ------------------------------------------------- image chain + install ----
 # Prefer the newest Android the chain offers (Android 16 = API 36, closest to
@@ -153,13 +171,22 @@ for IMG in "system-images;android-36;google_apis;x86_64" \
            "system-images;android-35;google_apis;x86_64" \
            "system-images;android-34;google_apis;x86_64"; do
     log "checking system image: $IMG"
-    if ! "$SDKM" --list 2>/dev/null | grep -qF "$IMG"; then
-        log "  not offered by this SDK; skipping"
-        continue
-    fi
+    # No `sdkmanager --list | grep -q` here: grep -q closes the pipe on the
+    # first match, sdkmanager then dies of SIGPIPE mid-list, and under
+    # `set -o pipefail` a FOUND image would report as missing (same bug class
+    # that failed a successful emulator install in run 49532000308). Capture
+    # first, then match without a live producer on the other end of a pipe.
+    SDKM_LIST="$(sdkm --list 2>/dev/null || true)"
+    case "$SDKM_LIST" in
+        *"$IMG"*) ;;
+        *)
+            log "  not offered by this SDK; skipping"
+            continue
+            ;;
+    esac
     log "  installing image (may download ~1-2 GB)..."
-    if ! SDKM_IMG_OUT="$(yes | "$SDKM" "$IMG" 2>&1)"; then
-        log "  sdkmanager failed; skipping — reason: $(printf '%s' "$SDKM_IMG_OUT" | tail -n 3 | tr '\n' ' ')"
+    if ! SDKM_IMG_OUT="$(sdkm "$IMG")"; then
+        log "  sdkmanager failed; skipping — reason: $(printf '%s' "$SDKM_IMG_OUT" | tr -d '\r' | tail -n 3 | tr '\n' ' ')"
         continue
     fi
 
